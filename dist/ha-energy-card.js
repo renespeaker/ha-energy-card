@@ -158,6 +158,29 @@ function fromWeather(list, roof, lat, lon, now) {
   return out;
 }
 
+/** Adresse der Strahlungsprognose; der Ort ist auf etwa einen Kilometer gerundet, feiner rechnet das Wettermodell nicht. */
+const openMeteoUrl = (lat, lon) => `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}&hourly=direct_normal_irradiance,diffuse_radiation,shortwave_radiation&past_days=1&forecast_days=3&timeformat=unixtime`;
+
+/** Ertrag aus der Strahlung (W/m²) von Open-Meteo: direkte Sonne je Dachseite, dazu Himmelslicht und Bodenreflexion. */
+function fromRadiation(json, roof, lat, lon, now) {
+  const r = json && json.hourly;
+  if (!roof.length || !Number.isFinite(lat) || !Number.isFinite(lon) || !r || !Array.isArray(r.time)) return null;
+  const out = new Map();
+  r.time.forEach((s, i) => {
+    const h = hourStart(s * 1000 - HOUR); // Die Werte sind Mittel der Stunde davor
+    const [direct, diffuse, global] = [r.direct_normal_irradiance, r.diffuse_radiation, r.shortwave_radiation].map((a) => (a || [])[i]);
+    if (h < dayStart(now) || h >= dayStart(now, 2) || ![direct, diffuse, global].every(Number.isFinite)) return;
+    let sum = 0;
+    for (const f of roof) {
+      const up = Math.cos(f.tilt * RAD);
+      const beam = [10, 30, 50].reduce((a, m) => a + facing(sunAt(h + m * 60000, lat, lon), f.azimuth, f.tilt) / 3, 0);
+      sum += (f.kwp * 0.85 * (direct * beam + (diffuse * (1 + up)) / 2 + (global * 0.2 * (1 - up)) / 2)) / 1000;
+    }
+    out.set(h, sum);
+  });
+  return out.size ? out : null;
+}
+
 /**
  * Ist eine fremde Prognose glaubwürdig? Unter 3 % des klaren Himmels bleibt selbst ein trüber Wintertag nicht;
  * dann ist sie falsch eingerichtet, zum Beispiel mit 15 statt 15000 Watt.
@@ -470,7 +493,7 @@ function scale(max) {
 }
 
 
-const VERSION = '0.1.3';
+const VERSION = '0.1.4';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const MINUTE = 60000;
@@ -718,7 +741,7 @@ class HaEnergyCard extends HTMLElement {
     const fail = (m) => { throw new Error(`ha-energy-card: ${m}`); };
     const e = c.energy;
     if (!e || typeof e !== 'object' || !e.solar || !e.house) fail('Unter "energy" fehlen "solar" und "house" (sensor.…)');
-    if (!['auto', 'energy', 'weather'].includes(c.forecast)) fail('"forecast" ist auto, energy oder weather');
+    if (!['auto', 'energy', 'open-meteo', 'weather'].includes(c.forecast)) fail('"forecast" ist auto, energy, open-meteo oder weather');
     this._roof = list(c.roof).map((r) => ({ azimuth: Number(r.azimuth), tilt: Number(r.tilt ?? 30), kwp: Number(r.kwp ?? 1) }));
     if (this._roof.some((r) => ![r.azimuth, r.tilt, r.kwp].every(Number.isFinite))) fail('"roof" braucht je Dachseite azimuth, tilt und kwp als Zahlen');
     const pic = c.picture || {};
@@ -884,7 +907,7 @@ class HaEnergyCard extends HTMLElement {
     let map = null;
     let error = null;
     let odd = false;
-    if (c.forecast !== 'weather') {
+    if (['auto', 'energy'].includes(c.forecast)) {
       try {
         map = fromEnergy(await this._hass.callWS({ type: 'energy/solar_forecast' }));
         odd = !!map && !plausible(map, this._roof, ...this._place(), now);
@@ -892,19 +915,50 @@ class HaEnergyCard extends HTMLElement {
         error = e;
       }
     }
-    let guess = null;
-    if ((!map || odd) && c.forecast !== 'energy' && c.weather) {
-      try {
-        const res = await this._hass.callWS({ type: 'call_service', domain: 'weather', service: 'get_forecasts', service_data: { type: 'hourly' }, target: { entity_id: c.weather }, return_response: true });
-        const one = res && res.response && res.response[c.weather];
-        guess = fromWeather(one && one.forecast, this._roof, ...this._place(), now);
-      } catch (e) {
-        error = e;
+    if (odd) console.warn('ha-energy-card: Die Solarprognose aus dem Energie-Dashboard ist viel zu niedrig. Stimmt dort die Leistung in Watt?');
+    // Reihenfolge: Energie-Dashboard, Strahlung von Open-Meteo, Bewölkung der Wetter-Entität
+    const other = [['open-meteo', () => this._fromOpenMeteo(now)], ['weather', () => this._fromWeather(now)]];
+    let from = 'energy';
+    if (!map || odd) {
+      for (const [name, get] of other) {
+        if (c.forecast !== 'auto' && c.forecast !== name) continue;
+        try {
+          const found = await get();
+          if (found) {
+            map = found;
+            from = name;
+            break;
+          }
+        } catch (e) {
+          error = e;
+          console.warn(`ha-energy-card: Prognose aus „${name}“ fehlgeschlagen`, e);
+        }
       }
     }
-    if (odd) console.warn('ha-energy-card: Die Solarprognose aus dem Energie-Dashboard ist viel zu niedrig. Stimmt dort die Leistung in Watt?');
-    if (guess || map) this._forecast = { map: guess || map, guess: !!guess, odd, at: now };
-    else throw error || new Error('keine Prognose');
+    if (!map) throw error || new Error('keine Prognose');
+    this._forecast = { map, from, at: now };
+  }
+
+  async _fromOpenMeteo(now) {
+    const [lat, lon] = this._place();
+    if (!this._roof.length || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20000);
+    try {
+      const r = await fetch(openMeteoUrl(lat, lon), { signal: ctrl.signal });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return fromRadiation(await r.json(), this._roof, lat, lon, now);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async _fromWeather(now) {
+    const id = this._config.weather;
+    if (!id) return null;
+    const res = await this._hass.callWS({ type: 'call_service', domain: 'weather', service: 'get_forecasts', service_data: { type: 'hourly' }, target: { entity_id: id }, return_response: true });
+    const one = res && res.response && res.response[id];
+    return fromWeather(one && one.forecast, this._roof, ...this._place(), now);
   }
 
   _stats(ids, period, start) {
@@ -1043,8 +1097,8 @@ class HaEnergyCard extends HTMLElement {
 
     const legend = (color, t) => `<i style="background:var(--${color})"></i>${t}`;
     this._put('chart', map
-      ? `<h3>Sonne ${day ? 'morgen' : 'heute'}${this._forecast.guess ? ', aus dem Wetter geschätzt' : ''}<span>${legend('grid', 'braucht das Haus')}${legend('accent', 'übrig')}${legend('good', 'gute Zeit')}</span></h3>${chart(bars(map, use, day, now, hours.solar), rec ? rec.items : [], now, !day)}`
-      : `<h3>Sonne heute</h3><div class="empty">${waiting ? 'Prognose wird geladen …' : '<b>Keine Sonnenprognose</b>In Home Assistant Forecast.Solar einrichten und im Energie-Dashboard der Solaranlage zuordnen, oder in der Karte „weather“ und „roof“ angeben.'}</div>`);
+      ? `<h3>Sonne ${day ? 'morgen' : 'heute'}${{ 'open-meteo': ', nach Open-Meteo', weather: ', aus dem Wetter geschätzt' }[this._forecast.from] || ''}<span>${legend('grid', 'braucht das Haus')}${legend('accent', 'übrig')}${legend('good', 'gute Zeit')}</span></h3>${chart(bars(map, use, day, now, hours.solar), rec ? rec.items : [], now, !day)}`
+      : `<h3>Sonne heute</h3><div class="empty">${waiting ? 'Prognose wird geladen …' : '<b>Keine Sonnenprognose</b>In Home Assistant Forecast.Solar einrichten und im Energie-Dashboard der Solaranlage zuordnen, oder in der Karte „roof“ angeben.'}</div>`);
 
     const max = Math.max(10, a || 0, b || 0);
     const bar = (name, v) => `<span>${name}</span><i style="${v === null ? 'visibility:hidden' : `width:${((v / max) * 100).toFixed(1)}%`}"></i><b>${v === null ? '–' : `${Math.round(v)} kWh`}</b>`;

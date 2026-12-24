@@ -156,6 +156,29 @@ export function fromWeather(list, roof, lat, lon, now) {
   return out;
 }
 
+/** Adresse der Strahlungsprognose; der Ort ist auf etwa einen Kilometer gerundet, feiner rechnet das Wettermodell nicht. */
+export const openMeteoUrl = (lat, lon) => `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}&hourly=direct_normal_irradiance,diffuse_radiation,shortwave_radiation&past_days=1&forecast_days=3&timeformat=unixtime`;
+
+/** Ertrag aus der Strahlung (W/m²) von Open-Meteo: direkte Sonne je Dachseite, dazu Himmelslicht und Bodenreflexion. */
+export function fromRadiation(json, roof, lat, lon, now) {
+  const r = json && json.hourly;
+  if (!roof.length || !Number.isFinite(lat) || !Number.isFinite(lon) || !r || !Array.isArray(r.time)) return null;
+  const out = new Map();
+  r.time.forEach((s, i) => {
+    const h = hourStart(s * 1000 - HOUR); // Die Werte sind Mittel der Stunde davor
+    const [direct, diffuse, global] = [r.direct_normal_irradiance, r.diffuse_radiation, r.shortwave_radiation].map((a) => (a || [])[i]);
+    if (h < dayStart(now) || h >= dayStart(now, 2) || ![direct, diffuse, global].every(Number.isFinite)) return;
+    let sum = 0;
+    for (const f of roof) {
+      const up = Math.cos(f.tilt * RAD);
+      const beam = [10, 30, 50].reduce((a, m) => a + facing(sunAt(h + m * 60000, lat, lon), f.azimuth, f.tilt) / 3, 0);
+      sum += (f.kwp * 0.85 * (direct * beam + (diffuse * (1 + up)) / 2 + (global * 0.2 * (1 - up)) / 2)) / 1000;
+    }
+    out.set(h, sum);
+  });
+  return out.size ? out : null;
+}
+
 /**
  * Ist eine fremde Prognose glaubwürdig? Unter 3 % des klaren Himmels bleibt selbst ein trüber Wintertag nicht;
  * dann ist sie falsch eingerichtet, zum Beispiel mit 15 statt 15000 Watt.

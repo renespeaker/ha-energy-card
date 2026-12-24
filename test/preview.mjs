@@ -13,7 +13,7 @@ const shots = [
   ['vorschau', 'tag', false, {}],
   ['vorschau-abend', 'abend', true, {}],
 ];
-if (OUT) shots.push(['ohne-statistik', 'tag', false, { noStats: true }], ['kein-ueberschuss', 'abend', false, { dull: true, noStats: true, reserve: 34 }], ['zu-klein', 'tag', false, { tiny: true, picture: { day: '/local/x/haus.webp' } }], ['ohne-prognose', 'tag', false, { noForecast: true }], ['fehlt', 'abend', false, { missing: true }], ['ohne-preis', 'tag', false, { noPrice: true }], ['netz-gemeinsam', 'tag', false, { oneGrid: true, noStats: true }], ['kuechengeraet', 'tag', true, { running: true }]);
+if (OUT) shots.push(['ohne-statistik', 'tag', false, { noStats: true }], ['kein-ueberschuss', 'abend', false, { dull: true, noStats: true, reserve: 34 }], ['zu-klein', 'tag', false, { tiny: true, picture: { day: '/local/x/haus.webp' } }], ['ohne-prognose', 'tag', false, { noForecast: true }], ['ohne-open-meteo', 'tag', false, { noOm: true }], ['fehlt', 'abend', false, { missing: true }], ['ohne-preis', 'tag', false, { noPrice: true }], ['netz-gemeinsam', 'tag', false, { oneGrid: true, noStats: true }], ['kuechengeraet', 'tag', true, { running: true }]);
 const browser = await chromium.launch();
 for (const [name, sc, dark, opt] of shots) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1024 }, deviceScaleFactor: 1, timezoneId: 'Europe/Berlin', locale: 'de-DE' });
@@ -25,9 +25,10 @@ for (const [name, sc, dark, opt] of shots) {
     if (f === '/') return r.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="margin:0"><div id="w" style="width:1280px;height:1024px"></div>' });
     return PICS ? r.fulfill({ contentType: 'image/webp', body: readFileSync(`${PICS}/${f.split('/').at(-1)}`) }) : r.abort();
   });
+  const data = scene(sc);
+  await page.route('https://api.open-meteo.com/**', (r) => (opt.noForecast || opt.noOm ? r.abort() : r.fulfill({ json: opt.dull ? { hourly: { ...data.om.hourly, direct_normal_irradiance: data.om.hourly.time.map(() => 0) } } : data.om })));
   await page.goto('https://karte.test/');
   await page.addScriptTag({ content: card });
-  const data = scene(sc);
   const config = { ...CONFIG, navigation_path: '/energy', ...(own || {}), energy: CONFIG.energy, weather: CONFIG.weather, ...(opt.reserve ? { reserve: opt.reserve } : {}), ...(opt.picture ? { picture: opt.picture } : {}) };
   if (opt.reserve) { data.states['sensor.batterie'].state = '0'; data.states['sensor.bezug'].state = '3900'; }
   if (opt.noPrice) { delete config.price; delete config.feed_in; }
