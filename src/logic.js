@@ -156,6 +156,22 @@ export function fromWeather(list, roof, lat, lon, now) {
   return out;
 }
 
+/**
+ * Ist eine fremde Prognose glaubwürdig? Unter 3 % des klaren Himmels bleibt selbst ein trüber Wintertag nicht;
+ * dann ist sie falsch eingerichtet, zum Beispiel mit 15 statt 15000 Watt.
+ */
+export function plausible(map, roof, lat, lon, now) {
+  if (!roof.length || !Number.isFinite(lat) || !Number.isFinite(lon)) return true;
+  let clear = 0;
+  let got = 0;
+  for (let h = dayStart(now); h < dayStart(now, 2); h += HOUR) {
+    if (!map.has(h)) continue;
+    got += map.get(h);
+    for (const f of roof) clear += clearSky(sunAt(h + HOUR / 2, lat, lon), f);
+  }
+  return clear > 0 && got >= 0.03 * clear;
+}
+
 export function dayTotal(map, start, end) {
   let sum = 0;
   let any = false;

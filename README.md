@@ -38,11 +38,11 @@ Verläufe über Wochen und Monate zeigt das Energie-Dashboard von Home Assistant
 | `latitude`, `longitude` | Nur nötig, wenn der Ort von Home Assistant nicht passt |
 | `theme` | `light` (Standard), `dark` oder `auto` (folgt Home Assistant) |
 
-**Prognose:** Ist im Energie-Dashboard der Solaranlage eine Prognose zugeordnet, zum Beispiel [Forecast.Solar](https://www.home-assistant.io/integrations/forecast_solar/), nimmt die Karte diese. Sonst schätzt sie aus Sonnenstand, `roof` und der stündlichen Bewölkung von `weather`. Diese Schätzung ist gröber und kennt keinen Schatten.
+**Prognose:** Ist im Energie-Dashboard der Solaranlage eine Prognose zugeordnet, zum Beispiel [Forecast.Solar](https://www.home-assistant.io/integrations/forecast_solar/), nimmt die Karte diese. Sonst schätzt sie aus Sonnenstand, `roof` und der stündlichen Bewölkung von `weather`. Diese Schätzung ist gröber und kennt keinen Schatten. Sie springt auch ein, wenn die zugeordnete Prognose unter 3 % des möglichen Ertrags liegt; dann ist dort meist die Leistung falsch eingetragen (Watt, nicht kW).
 
 **Geräte:** Spülmaschine, Waschmaschine und Trockner aus der Integration Home Connect erkennt die Karte von selbst und zeigt, wenn sie laufen. Vorgabe sind 2 Stunden mit 1 kW im Mittel, beim Trockner 0,7 kW.
 
-**Eigenes Hausbild:** `day` und `night` sind Bilder aus `/config/www` (Adresse `/local/…`), Seitenverhältnis 1,12 : 1, am besten mit durchsichtigem Hintergrund. `panels` enthält je Modul `[azimuth, x1, y1, x2, y2, x3, y3, x4, y4]` mit den Ecken als Anteil von Breite und Höhe; `azimuth` muss in `roof` stehen. Ohne Bild zeichnet die Karte ein einfaches Haus.
+**Eigenes Hausbild:** `day` und `night` sind Bilder aus `/config/www` (Adresse `/local/…`), Seitenverhältnis 1,12 : 1, am besten mit durchsichtigem Hintergrund. `panels` enthält je Modul `[azimuth, x1, y1, x2, y2, x3, y3, x4, y4]` mit den Ecken als Anteil von Breite und Höhe; `azimuth` muss in `roof` stehen. Ohne Bild zeichnet die Karte ein einfaches Haus. Findet sie ein Bild nicht, steht die gesuchte Adresse darunter; sie versucht es jede Minute noch einmal.
 
 ## Entwickeln
 

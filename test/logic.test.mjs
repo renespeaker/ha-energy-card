@@ -138,3 +138,11 @@ test('Diagramm: Vergangenes gemessen, Rest Prognose', () => {
   assert.equal(b.find((x) => x.hour === 12).v, 4);
   assert.deepEqual(L.scale(9).lines, [4, 8]);
 });
+
+test('Prognose mit falscher Leistung wird erkannt, trüber Wintertag nicht', () => {
+  const t = scene('abend');
+  const grey = L.fromWeather(t.forecast.map((f) => ({ ...f, cloud_coverage: 100 })), CONFIG.roof, LAT, LON, t.now);
+  assert.ok(L.plausible(grey, CONFIG.roof, LAT, LON, t.now));
+  assert.ok(!L.plausible(new Map([...grey].map(([h, v]) => [h, v / 1000])), CONFIG.roof, LAT, LON, t.now));
+  assert.ok(L.plausible(new Map(), [], LAT, LON, t.now));
+});

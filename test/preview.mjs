@@ -13,7 +13,7 @@ const shots = [
   ['vorschau', 'tag', false, {}],
   ['vorschau-abend', 'abend', true, {}],
 ];
-if (OUT) shots.push(['ohne-prognose', 'tag', false, { noForecast: true }], ['fehlt', 'abend', false, { missing: true }], ['kuechengeraet', 'tag', true, { running: true }]);
+if (OUT) shots.push(['zu-klein', 'tag', false, { tiny: true, picture: { day: '/local/x/haus.webp' } }], ['ohne-prognose', 'tag', false, { noForecast: true }], ['fehlt', 'abend', false, { missing: true }], ['kuechengeraet', 'tag', true, { running: true }]);
 const browser = await chromium.launch();
 for (const [name, sc, dark, opt] of shots) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1024 }, deviceScaleFactor: 1, timezoneId: 'Europe/Berlin', locale: 'de-DE' });
@@ -28,7 +28,7 @@ for (const [name, sc, dark, opt] of shots) {
   await page.goto('https://karte.test/');
   await page.addScriptTag({ content: card });
   const data = scene(sc);
-  const config = { ...CONFIG, navigation_path: '/energy', ...(own || {}), energy: CONFIG.energy, weather: CONFIG.weather };
+  const config = { ...CONFIG, navigation_path: '/energy', ...(own || {}), energy: CONFIG.energy, weather: CONFIG.weather, ...(opt.picture ? { picture: opt.picture } : {}) };
   if (opt.missing) data.states['sensor.haus'].state = 'unavailable';
   const extra = {};
   if (opt.running) {
@@ -45,7 +45,7 @@ for (const [name, sc, dark, opt] of shots) {
     el.hass = {
       states: data.states, themes: { darkMode: dark }, config: { latitude: lat, longitude: lon }, ...extra,
       callWS: async (m) => {
-        if (m.type === 'energy/solar_forecast') return {};
+        if (m.type === 'energy/solar_forecast') return opt.tiny ? { x: { wh_hours: Object.fromEntries(data.forecast.map((f) => [f.datetime, 1])) } } : {};
         if (m.type === 'call_service') return { response: { [config.weather]: { forecast: opt.noForecast ? [] : data.forecast } } };
         if (m.type === 'recorder/statistics_during_period') return m.period === 'hour' ? data.week : data.five;
         throw new Error(m.type);
