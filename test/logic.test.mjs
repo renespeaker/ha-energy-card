@@ -146,3 +146,9 @@ test('Prognose mit falscher Leistung wird erkannt, trüber Wintertag nicht', () 
   assert.ok(!L.plausible(new Map([...grey].map(([h, v]) => [h, v / 1000])), CONFIG.roof, LAT, LON, t.now));
   assert.ok(L.plausible(new Map(), [], LAT, LON, t.now));
 });
+
+test('Verlauf ohne Statistik: über die Stundengrenze, mit Lücke', () => {
+  const lu = (h) => (day + h * L.HOUR) / 1000;
+  const m = L.fromHistory([{ s: '1000', lu: lu(-1) }, { s: '2000', lu: lu(0.5) }, { s: 'unavailable', lu: lu(1.5) }, { s: '500', lu: lu(2) }], 0.001, day, day + 3 * L.HOUR);
+  assert.deepEqual([...m.values()], [1.5, 1, 0.5]);
+});

@@ -13,7 +13,7 @@ const shots = [
   ['vorschau', 'tag', false, {}],
   ['vorschau-abend', 'abend', true, {}],
 ];
-if (OUT) shots.push(['zu-klein', 'tag', false, { tiny: true, picture: { day: '/local/x/haus.webp' } }], ['ohne-prognose', 'tag', false, { noForecast: true }], ['fehlt', 'abend', false, { missing: true }], ['kuechengeraet', 'tag', true, { running: true }]);
+if (OUT) shots.push(['ohne-statistik', 'tag', false, { noStats: true }], ['kein-ueberschuss', 'abend', false, { dull: true, noStats: true }], ['zu-klein', 'tag', false, { tiny: true, picture: { day: '/local/x/haus.webp' } }], ['ohne-prognose', 'tag', false, { noForecast: true }], ['fehlt', 'abend', false, { missing: true }], ['kuechengeraet', 'tag', true, { running: true }]);
 const browser = await chromium.launch();
 for (const [name, sc, dark, opt] of shots) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1024 }, deviceScaleFactor: 1, timezoneId: 'Europe/Berlin', locale: 'de-DE' });
@@ -30,6 +30,7 @@ for (const [name, sc, dark, opt] of shots) {
   const data = scene(sc);
   const config = { ...CONFIG, navigation_path: '/energy', ...(own || {}), energy: CONFIG.energy, weather: CONFIG.weather, ...(opt.picture ? { picture: opt.picture } : {}) };
   if (opt.missing) data.states['sensor.haus'].state = 'unavailable';
+  if (opt.dull) for (const f of data.forecast) f.cloud_coverage = 100;
   const extra = {};
   if (opt.running) {
     extra.devices = { d: { name: 'Geschirrspüler' } };
@@ -47,7 +48,8 @@ for (const [name, sc, dark, opt] of shots) {
       callWS: async (m) => {
         if (m.type === 'energy/solar_forecast') return opt.tiny ? { x: { wh_hours: Object.fromEntries(data.forecast.map((f) => [f.datetime, 1])) } } : {};
         if (m.type === 'call_service') return { response: { [config.weather]: { forecast: opt.noForecast ? [] : data.forecast } } };
-        if (m.type === 'recorder/statistics_during_period') return m.period === 'hour' ? data.week : data.five;
+        if (m.type === 'history/history_during_period') { (window.asked ||= []).push(m.start_time); return Object.fromEntries(m.entity_ids.map((id) => [id, data.five[id].filter((r) => r.start >= Date.parse(m.start_time)).map((r) => ({ s: String(r.mean * 1000), lu: r.start / 1000 }))])); }
+        if (m.type === 'recorder/statistics_during_period') return opt.noStats ? {} : m.period === 'hour' ? data.week : data.five;
         throw new Error(m.type);
       },
     };

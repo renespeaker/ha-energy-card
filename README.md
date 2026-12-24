@@ -11,9 +11,9 @@ Gleiches Aussehen wie die anderen Wall-Panel-Karten, siehe [docs/design-system.m
 ## Was die Karte zeigt
 
 - **Jetzt:** Dach, Speicher, Haus und Netz. Die Bänder sind so breit wie die Leistung. Gelb ist eigener Strom, Grau kommt aus dem Netz. Die Solarmodule leuchten nach Sonnenstand und Leistung, die sonnigste Dachseite am hellsten. Das ist berechnet, nicht je Modul gemessen.
-- **Wann einschalten:** je Gerät die erste Zeit, zu der die Sonne mindestens 90 % des Bedarfs deckt, den das Haus nicht selbst braucht. Die Geräte teilen sich die Sonne, der Trockner kommt nach der Wäsche. Reicht es heute nicht, steht dort die Zeit für morgen. Grün heißt: jetzt. Ob der Speicher noch laden will, zählt nicht mit, denn direkt genutzter Strom hat keinen Speicherverlust.
+- **Wann einschalten:** je Gerät die erste Zeit, zu der die Sonne mindestens 90 % des Bedarfs deckt, den das Haus nicht selbst braucht. Die Geräte teilen sich die Sonne, der Trockner kommt nach der Wäsche. Reicht es heute nicht, steht dort die Zeit für morgen; gibt es an beiden Tagen keinen Überschuss, steht dort „Jederzeit“. Grün heißt: jetzt. Ob der Speicher noch laden will, zählt nicht mit, denn direkt genutzter Strom hat keinen Speicherverlust.
 - **Sonne heute oder morgen:** Balken je Stunde. Vergangene Stunden sind gemessen, der Rest ist Prognose.
-- **Heute bisher:** aus der Statistik von Home Assistant berechnet, oder aus eigenen Sensoren.
+- **Heute bisher:** aus der Statistik von Home Assistant berechnet. Führt Home Assistant für die Sensoren keine Statistik, nimmt die Karte den aufgezeichneten Verlauf; eigene Tageswerte gehen vor.
 
 Verläufe über Wochen und Monate zeigt das Energie-Dashboard von Home Assistant besser; der Knopf „Verlauf“ führt dorthin.
 

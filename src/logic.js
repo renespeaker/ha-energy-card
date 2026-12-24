@@ -112,7 +112,7 @@ export function glow(sun, faces, pv) {
   const light = faces.map((f) => facing(sun, f.azimuth, f.tilt));
   const max = Math.max(...light);
   const clear = faces.reduce((a, f) => a + clearSky(sun, f), 0);
-  const strength = 0.4 + 0.6 * clamp(clear > 0 ? pv / (0.8 * clear) : 1, 0, 1);
+  const strength = 0.22 + 0.78 * clamp(clear > 0 ? pv / (0.8 * clear) : 1, 0, 1);
   return light.map((v) => (max > 0 ? (v / max) ** 1.6 : 1) * strength);
 }
 
@@ -191,6 +191,28 @@ export function hourly(rows) {
     const h = hourStart(ms(r.start));
     out.set(h, (out.get(h) || 0) + Math.abs(r.mean) / 12);
   }
+  return out;
+}
+
+/**
+ * Aufgezeichnete Zustände ({ s, lu }) zu kWh je Stunde, für Sensoren ohne Statistik. Jeder Wert gilt bis zum
+ * nächsten, Lücken („unavailable“) zählen nicht.
+ */
+export function fromHistory(rows, factor, from, to) {
+  const out = new Map();
+  const list = rows || [];
+  list.forEach((r, i) => {
+    const v = r.s === '' ? NaN : Number(r.s) * factor;
+    if (!Number.isFinite(v)) return;
+    let t = Math.max(from, r.lu * 1000);
+    const end = Math.min(to, i + 1 < list.length ? list[i + 1].lu * 1000 : to);
+    while (t < end) {
+      const h = hourStart(t);
+      const next = Math.min(end, h + HOUR);
+      out.set(h, (out.get(h) || 0) + (v * (next - t)) / HOUR);
+      t = next;
+    }
+  });
   return out;
 }
 
@@ -327,7 +349,7 @@ const uhr = (t) => (/Uhr/.test(hhmm(t)) ? hhmm(t) : `${hhmm(t)} Uhr`);
 /** Texte einer Gerätezeile: Grund, große Angabe, kleine Angabe. */
 export function deviceText(x, day, names) {
   if (x.state === 'running') return { why: 'läuft gerade', big: 'Läuft', small: x.finish ? `bis ${uhr(x.finish)}` : '' };
-  if (x.state === 'none') return { why: 'dafür reicht die Sonne nicht', big: 'keine Sonne', small: 'heute und morgen' };
+  if (x.state === 'none') return { why: 'heute und morgen kein Überschuss', big: 'Jederzeit', small: '' };
   const why = x.waits === 'after' ? `nach der ${names[x.after]}` : x.state === 'now' ? 'die Sonne reicht jetzt' : x.waits === 'others' ? 'dann reicht es für beide' : 'dann reicht die Sonne';
   if (day) return { why, big: hhmm(x.first), small: 'morgen' };
   const small = x.last > x.first ? `starten bis ${hhmm(x.last)}` : 'nur kurz';
@@ -341,7 +363,7 @@ export function headline(rec, missing) {
   const w = rec.items.filter((x) => x.first);
   if (!w.length) {
     const r = rec.items.filter((x) => x.state === 'running').map((x) => x.short);
-    return r.length ? `${r.join(' und ')} läuft` : 'Heute und morgen zu wenig Sonne zum Waschen und Spülen';
+    return r.length ? `${r.join(' und ')} läuft` : 'Heute und morgen kein Überschuss, einschalten, wann es passt';
   }
   const go = w.filter((x) => x.state === 'now').map((x) => x.short);
   if (go.length > 1) return `${go.slice(0, -1).join(', ')} und ${go.at(-1)} jetzt`;

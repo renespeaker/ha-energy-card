@@ -13,6 +13,7 @@ import {
   plausible,
   dayTotal,
   hourly,
+  fromHistory,
   profile,
   today,
   batteryText,
@@ -25,7 +26,7 @@ import {
   scale,
 } from './logic.js';
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const MINUTE = 60000;
@@ -83,7 +84,7 @@ h3 i{width:11px;height:11px;border-radius:3px;display:inline-block;margin:0 6px 
 .dev .w{margin-left:auto;text-align:right;font-size:28px;font-weight:700;line-height:1.1;white-space:nowrap}
 .dev .w small{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-top:2px}
 .dev.now{background:var(--good);color:#0F1418}.dev.now .s,.dev.now .w small{color:inherit}
-.dev.none .w{font-size:18px;color:var(--muted)}
+.dev.none .w{font-size:20px;color:var(--muted)}
 .cmp{display:grid;grid-template-columns:64px 1fr 74px;gap:12px;align-items:center;font-weight:600}
 .cmp i{height:26px;min-width:2px;border-radius:0 4px 4px 0;background:var(--accent);display:block}.cmp b{text-align:right}
 .msg{font-size:24px;font-weight:700;margin-top:22px;line-height:1.25}.msg+div{color:var(--muted);margin-top:4px}
@@ -464,6 +465,13 @@ class HaEnergyCard extends HTMLElement {
     return this._hass.callWS({ type: 'recorder/statistics_during_period', start_time: new Date(start).toISOString(), statistic_ids: ids, period, types: ['mean'], units: { power: 'kW' } });
   }
 
+  /** Verlauf statt Statistik: für Sensoren, die Home Assistant nicht in die Statistik aufnimmt. */
+  async _history(ids, from, to) {
+    const res = await this._hass.callWS({ type: 'history/history_during_period', start_time: new Date(from).toISOString(), entity_ids: ids, minimal_response: true, no_attributes: true });
+    const unit = (id) => ({ W: 0.001, kW: 1, MW: 1000 }[((this._hass.states[id] || {}).attributes || {}).unit_of_measurement] ?? 0.001);
+    return (id, change = (v) => Math.abs(v)) => fromHistory(list(res[id]).map((r) => ({ lu: r.lu, s: Number.isFinite(parseFloat(r.s)) ? change(Number(r.s)) : '' })), unit(id), from, to);
+  }
+
   async _loadToday() {
     const en = this._config.energy;
     const start = dayStart(this._now());
@@ -471,14 +479,33 @@ class HaEnergyCard extends HTMLElement {
     const res = await this._stats([en.solar, en.house, grid].filter(Boolean), '5minute', start);
     // Ein gemeinsamer Netzsensor zählt nur, solange Strom gekauft wird
     const buy = (rows) => (en.grid ? list(rows).map((r) => ({ ...r, mean: Math.max(0, en.invert_grid ? -r.mean : r.mean) })) : rows);
-    if (![en.solar, en.house].some((id) => list(res[id]).length)) throw new Error('noch keine Statistik für heute');
+    if (![en.solar, en.house].every((id) => list(res[id]).length)) {
+      // Nur ab der zuletzt angefangenen Stunde nachladen, die vollen Stunden stehen schon fest
+      const old = this._hours && this._hours.day === start && this._hours.at ? this._hours : null;
+      const from = old ? hourStart(old.at) : start;
+      const now = this._now().getTime();
+      const sum = await this._history([en.solar, en.house, grid].filter(Boolean), from, now);
+      const join = (key, map) => new Map([...(old ? old[key] : [])].filter(([h]) => h < from).concat([...map]));
+      const buyOnly = en.grid ? (v) => Math.max(0, en.invert_grid ? -v : v) : undefined;
+      const next = { day: start, at: now, solar: join('solar', sum(en.solar)), house: join('house', sum(en.house)), grid: grid ? join('grid', sum(grid, buyOnly)) : new Map() };
+      if (!next.solar.size && !next.house.size) throw new Error('kein Verlauf für heute');
+      this._hours = next;
+      return;
+    }
     this._hours = { day: start, solar: hourly(res[en.solar]), house: hourly(res[en.house]), grid: hourly(buy(res[grid])) };
   }
 
   async _loadUse() {
     const id = this._config.energy.house;
     const res = await this._stats([id], 'hour', dayStart(this._now(), -7));
-    this._use = profile(res[id]);
+    let rows = list(res[id]);
+    if (!rows.length) {
+      const from = dayStart(this._now(), -2);
+      const to = hourStart(this._now().getTime());
+      rows = [...(await this._history([id], from, to))(id)].map(([start, mean]) => ({ start, mean }));
+      if (!rows.length) throw new Error('kein Verlauf zum Verbrauch');
+    }
+    this._use = profile(rows);
   }
 
   // ---------- Zeichnen ----------
@@ -572,7 +599,7 @@ class HaEnergyCard extends HTMLElement {
     const stat = (v, unit, t, digits) => `<div><b>${v === null ? '–' : `${de(v, digits)} ${unit}`}</b><span>${t}</span></div>`;
     this._put('days', `<h3>Heute und morgen<span>${left > 0.5 ? `heute noch ${Math.round(left)} kWh` : ''}</span></h3><div class="cmp">${bar('Heute', a)}${bar('Morgen', b)}</div>
 <div class="msg">${esc(big)}</div><div>${esc(small)}</div>
-<h3 class="so">Heute bisher${this._loads.today && this._loads.today.done && !hours.day ? '<span>noch keine Statistik</span>' : ''}</h3><div class="stats">${stat(sofar.share, '%', 'eigener Strom', 0)}${stat(sofar.produced, 'kWh', 'erzeugt', 1)}${stat(sofar.bought, 'kWh', 'aus dem Netz', 1)}</div>`);
+<h3 class="so">Heute bisher${this._loads.today && this._loads.today.done && !hours.day ? '<span>noch keine Werte</span>' : ''}</h3><div class="stats">${stat(sofar.share, '%', 'eigener Strom', 0)}${stat(sofar.produced, 'kWh', 'erzeugt', 1)}${stat(sofar.bought, 'kWh', 'aus dem Netz', 1)}</div>`);
   }
 
   static getStubConfig(hass) {
