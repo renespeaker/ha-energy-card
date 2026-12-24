@@ -195,3 +195,19 @@ test('Strahlung von Open-Meteo: Stunde davor, Süddach vor Norddach, trübe Tage
   assert.equal(L.fromRadiation({ hourly: { time: [noon / 1000], direct_normal_irradiance: [null] } }, south, LAT, LON, t.now), null);
   assert.ok(L.openMeteoUrl(51.12345, 10.98765).includes('latitude=51.12&longitude=10.99&'));
 });
+
+test('Kleinere Reserve: zählt nur, was wieder geladen werden kann', () => {
+  const o = { reserve: 60, to: 40, capacity: 10, max: 5 }; // 2 kWh frei
+  const row = (soc, grid, feed) => ({ soc, grid, feed });
+  // Dunkler Winter: tagelang Netzbezug an der Reserve, aber der freie Teil hilft nur einmal
+  const winter = L.smallerReserve(Array.from({ length: 48 }, () => row(60, 1, 0)), o);
+  assert.equal(winter.used, 2);
+  assert.ok(Math.abs(winter.back - 2 / 0.88) < 1e-9);
+  // Mit Überschuss dazwischen hilft er jede Nacht
+  const spring = L.smallerReserve([1, 2, 3].flatMap(() => [row(60, 3, 0), row(100, 0, 4)]), o);
+  assert.ok(Math.abs(spring.used - 6) < 1e-9);
+  assert.ok(Math.abs(spring.back - 6 / 0.88) < 1e-9);
+  // Netzbezug über der Reserve hat andere Gründe
+  assert.equal(L.smallerReserve([row(80, 3, 0)], o).used, 0);
+  assert.equal(L.smallerReserve([row(60, 3, 0)], { ...o, to: 70 }).used, 0);
+});

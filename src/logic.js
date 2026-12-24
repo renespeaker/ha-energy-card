@@ -263,6 +263,33 @@ export function today(sensors, states, hours) {
   return { produced, bought, fed, used, share: share === null ? null : clamp(share, 0, 100) };
 }
 
+const LOSS = 0.88; // Von 1 kWh Überschuss kommen nach Laden und Entladen etwa 0,88 kWh zurück
+
+/**
+ * Was hätte eine kleinere Notstromreserve gebracht? Der freigegebene Teil des Speichers läuft als zweiter, gedachter
+ * Speicher mit: Er liefert, wenn an der Reserve Netzstrom gekauft wird, und lädt nur aus Strom, der sonst eingespeist
+ * worden wäre. Erst voll geladen kann er wieder liefern, darum zählt nicht jeder Netzbezug an der Reserve.
+ * rows: je Stunde { t, soc, grid, feed } mit kWh; Ergebnis in kWh, back = Einspeisung, die dafür entfällt.
+ */
+export function smallerReserve(rows, { reserve, to, capacity, max }) {
+  const size = (Math.max(0, reserve - to) / 100) * capacity;
+  let left = size;
+  let used = 0;
+  let back = 0;
+  for (const r of rows) {
+    if (r.soc !== null && r.soc <= reserve + 2) {
+      const out = Math.min(r.grid, left, max);
+      left -= out;
+      used += out;
+    }
+    const load = Math.min(r.feed, (size - left) / LOSS, max);
+    left += load * LOSS;
+    back += load;
+  }
+  // Was am Ende noch fehlt, muss später auch wieder aus Überschuss kommen
+  return { used, back: back + (size - left) / LOSS };
+}
+
 /** Preis in ct/kWh aus der Konfiguration: Zahl oder Entität (auch in €/kWh); null, wenn es keinen gibt. */
 export function readPrice(v, states) {
   if (v === undefined || v === null || v === '') return null;

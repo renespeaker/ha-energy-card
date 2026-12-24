@@ -265,6 +265,33 @@ function today(sensors, states, hours) {
   return { produced, bought, fed, used, share: share === null ? null : clamp(share, 0, 100) };
 }
 
+const LOSS = 0.88; // Von 1 kWh Überschuss kommen nach Laden und Entladen etwa 0,88 kWh zurück
+
+/**
+ * Was hätte eine kleinere Notstromreserve gebracht? Der freigegebene Teil des Speichers läuft als zweiter, gedachter
+ * Speicher mit: Er liefert, wenn an der Reserve Netzstrom gekauft wird, und lädt nur aus Strom, der sonst eingespeist
+ * worden wäre. Erst voll geladen kann er wieder liefern, darum zählt nicht jeder Netzbezug an der Reserve.
+ * rows: je Stunde { t, soc, grid, feed } mit kWh; Ergebnis in kWh, back = Einspeisung, die dafür entfällt.
+ */
+function smallerReserve(rows, { reserve, to, capacity, max }) {
+  const size = (Math.max(0, reserve - to) / 100) * capacity;
+  let left = size;
+  let used = 0;
+  let back = 0;
+  for (const r of rows) {
+    if (r.soc !== null && r.soc <= reserve + 2) {
+      const out = Math.min(r.grid, left, max);
+      left -= out;
+      used += out;
+    }
+    const load = Math.min(r.feed, (size - left) / LOSS, max);
+    left += load * LOSS;
+    back += load;
+  }
+  // Was am Ende noch fehlt, muss später auch wieder aus Überschuss kommen
+  return { used, back: back + (size - left) / LOSS };
+}
+
 /** Preis in ct/kWh aus der Konfiguration: Zahl oder Entität (auch in €/kWh); null, wenn es keinen gibt. */
 function readPrice(v, states) {
   if (v === undefined || v === null || v === '') return null;
@@ -493,7 +520,7 @@ function scale(max) {
 }
 
 
-const VERSION = '0.1.4';
+const VERSION = '0.1.5';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const MINUTE = 60000;
@@ -501,6 +528,8 @@ const FORECAST_EVERY = 30 * MINUTE;
 const FORECAST_OLD = 6 * HOUR; // danach lieber keine Prognose als eine alte
 const TODAY_EVERY = 5 * MINUTE;
 const PROFILE_EVERY = 6 * HOUR;
+const RESERVE_EVERY = HOUR;
+const RESERVE_DAYS = 90;
 const RETRY = 2 * MINUTE;
 const CALM = 10 * MINUTE; // Mittel über den Überschuss, damit „Jetzt“ nicht bei jeder Wolke kippt
 
@@ -559,6 +588,7 @@ h3 i{width:11px;height:11px;border-radius:3px;display:inline-block;margin:0 6px 
 .stats{display:grid;grid-template-columns:repeat(3,1fr)}
 .stats b{font-size:24px;display:block;line-height:1.15}.stats span{font-size:13px;color:var(--muted)}
 .stats em{display:block;font-style:normal;font-size:15px;font-weight:600;margin-top:6px;white-space:nowrap}
+.res{display:flex;justify-content:space-between;gap:10px;margin-top:10px;font-size:13px;color:var(--muted);white-space:nowrap}.res b{color:var(--text)}
 .empty{flex:1;display:grid;place-items:center;align-content:center;gap:8px;text-align:center;color:var(--muted);padding:12px 60px;font-size:16px}
 .empty b{color:var(--text);font-size:20px}
 `;
@@ -744,6 +774,12 @@ class HaEnergyCard extends HTMLElement {
     if (!['auto', 'energy', 'open-meteo', 'weather'].includes(c.forecast)) fail('"forecast" ist auto, energy, open-meteo oder weather');
     this._roof = list(c.roof).map((r) => ({ azimuth: Number(r.azimuth), tilt: Number(r.tilt ?? 30), kwp: Number(r.kwp ?? 1) }));
     if (this._roof.some((r) => ![r.azimuth, r.tilt, r.kwp].every(Number.isFinite))) fail('"roof" braucht je Dachseite azimuth, tilt und kwp als Zahlen');
+    this._smaller = list(c.reserve_compare).map(Number);
+    if (this._smaller.length > 2 || !this._smaller.every((v) => v >= 0 && v < 100)) fail('"reserve_compare": ein oder zwei Werte in % von 0 bis 99');
+    if (this._smaller.length && !(c.reserve && Number(c.capacity) && e.soc && (e.grid || (e.grid_import && e.grid_export)))) fail('"reserve_compare" braucht "reserve", "capacity", "energy.soc" und die Netz-Sensoren');
+    this._since = c.reserve_since ? new Date(`${String(c.reserve_since).slice(0, 10)}T00:00:00`).getTime() : 0;
+    if (Number.isNaN(this._since)) fail('"reserve_since" ist ein Datum wie "2026-01-31"');
+    this._reserveRows = null;
     const pic = c.picture || {};
     this._panels = list(pic.panels).map((m) => {
       const [az, ...p] = list(m).map(Number);
@@ -877,6 +913,7 @@ class HaEnergyCard extends HTMLElement {
     this._every('forecast', FORECAST_EVERY, () => this._loadForecast());
     this._every('today', TODAY_EVERY, () => this._loadToday());
     this._every('use', PROFILE_EVERY, () => this._loadUse());
+    if (this._smaller.length) this._every('reserve', RESERVE_EVERY, () => this._loadReserve());
   }
 
   /** Eine Abfrage regelmäßig ausführen; nach einem Fehler früher noch einmal. */
@@ -1014,6 +1051,41 @@ class HaEnergyCard extends HTMLElement {
     this._use = profile(rows);
   }
 
+  /** Stundenwerte für den Vergleich mit einer kleineren Reserve; nur aus der Statistik, der Verlauf reicht nicht weit genug zurück. */
+  async _loadReserve() {
+    const en = this._config.energy;
+    const ids = [...new Set([en.soc, en.grid || en.grid_import, en.grid || en.grid_export])];
+    const res = await this._stats(ids, 'hour', Math.max(this._since, dayStart(this._now(), -RESERVE_DAYS)));
+    const at = (id) => new Map(list(res[id]).filter((r) => Number.isFinite(r.mean)).map((r) => [new Date(r.start).getTime(), r.mean]));
+    const [soc, buy, sell] = [en.soc, en.grid || en.grid_import, en.grid || en.grid_export].map(at);
+    const sign = en.invert_grid ? -1 : 1;
+    this._reserveRows = [...buy].filter(([t]) => soc.has(t) && sell.has(t)).sort((a, b) => a[0] - b[0]).map(([t, v]) => ({
+      t,
+      soc: soc.get(t),
+      grid: en.grid ? Math.max(0, sign * v) : Math.abs(v),
+      feed: en.grid ? Math.max(0, -sign * v) : Math.abs(sell.get(t)),
+    }));
+  }
+
+  /** Zeile unter „Heute bisher“: Ersparnis mit kleinerer Notstromreserve. */
+  _reserveLine(price, feedIn) {
+    if (!this._smaller.length || !this._loads.reserve || !this._loads.reserve.done) return '';
+    const rows = this._reserveRows || [];
+    const c = this._config;
+    const line = (a, b) => `<div class="res"><span>${a}</span><b>${b}</b></div>`;
+    if (!rows.length) return line('Kleinere Reserve', 'noch keine Statistik');
+    const d = new Date(rows[0].t);
+    const label = `Kleinere Reserve seit ${d.getDate()}.${d.getMonth() + 1}.`;
+    if (rows.length < 24) return line(label, 'zählt mit');
+    const reserve = readReserve(c.reserve, (this._hass || {}).states);
+    const max = Number(c.charge_max) || Infinity;
+    return line(label, this._smaller.filter((to) => to < reserve).map((to) => {
+      const r = smallerReserve(rows, { reserve, to, capacity: Number(c.capacity), max });
+      const eur = price === null ? null : (r.used * price - r.back * (feedIn || 0)) / 100;
+      return `${to} %: ${eur === null ? `${de(r.used, 1)} kWh` : `${eur < 0 ? '−' : '+'}${de(Math.abs(eur), Math.abs(eur) < 100 ? 2 : 0)} €`}`;
+    }).join('&ensp;'));
+  }
+
   // ---------- Zeichnen ----------
 
   /** Überschuss der letzten Minuten im Mittel. */
@@ -1109,7 +1181,7 @@ class HaEnergyCard extends HTMLElement {
     const stat = (v, unit, t, digits, euro, what) => `<div><b>${v === null ? '–' : `${de(v, digits)} ${unit}`}</b><span>${t}</span>${euro === null ? '' : `<em>${de(euro, 2)} € ${what}</em>`}</div>`;
     this._put('days', `<h3>Heute und morgen<span>${left > 0.5 ? `heute noch ${Math.round(left)} kWh` : ''}</span></h3><div class="cmp">${bar('Heute', a)}${bar('Morgen', b)}</div>
 <div class="msg">${esc(big)}</div><div>${esc(small)}</div>
-<h3 class="so">Heute bisher${this._loads.today && this._loads.today.done && !hours.day ? '<span>noch keine Werte</span>' : ''}</h3><div class="stats">${stat(sofar.share, '%', 'eigener Strom', 0, eur.saved, 'gespart')}${stat(sofar.produced, 'kWh', 'erzeugt', 1, eur.earned, 'verdient')}${stat(sofar.bought, 'kWh', 'aus dem Netz', 1, eur.paid, 'bezahlt')}</div>`);
+<h3 class="so">Heute bisher${this._loads.today && this._loads.today.done && !hours.day ? '<span>noch keine Werte</span>' : ''}</h3><div class="stats">${stat(sofar.share, '%', 'eigener Strom', 0, eur.saved, 'gespart')}${stat(sofar.produced, 'kWh', 'erzeugt', 1, eur.earned, 'verdient')}${stat(sofar.bought, 'kWh', 'aus dem Netz', 1, eur.paid, 'bezahlt')}</div>${this._reserveLine(readPrice(price, states), readPrice(feedIn, states))}`);
   }
 
   static getStubConfig(hass) {
