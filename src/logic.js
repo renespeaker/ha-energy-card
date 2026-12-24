@@ -234,9 +234,25 @@ export function today(sensors, states, hours) {
   const produced = own('produced') ?? (hours.solar && hours.solar.size ? sumFrom(hours.solar) : null);
   const bought = own('bought') ?? (hours.grid && hours.grid.size ? sumFrom(hours.grid) : null);
   const used = hours.house && hours.house.size ? sumFrom(hours.house) : null;
+  const fed = own('fed') ?? (hours.feed && hours.feed.size ? sumFrom(hours.feed) : null);
   let share = own('autarky');
   if (share === null && used > 0 && bought !== null) share = 100 * (1 - bought / used);
-  return { produced, bought, share: share === null ? null : clamp(share, 0, 100) };
+  return { produced, bought, fed, used, share: share === null ? null : clamp(share, 0, 100) };
+}
+
+/** Preis in ct/kWh aus der Konfiguration: Zahl oder Entität (auch in €/kWh); null, wenn es keinen gibt. */
+export function readPrice(v, states) {
+  if (v === undefined || v === null || v === '') return null;
+  if (Number.isFinite(Number(v))) return Number(v);
+  const n = number(states, v);
+  if (n === null) return null;
+  return /^(€|eur)/i.test((states[v].attributes || {}).unit_of_measurement || '') ? n * 100 : n;
+}
+
+/** Euro zu „Heute bisher“: gespart durch eigenen Strom, verdient mit Einspeisung, bezahlt fürs Netz. */
+export function euros(t, price, feedIn) {
+  const eur = (kwh, ct) => (kwh === null || ct === null ? null : (Math.max(0, kwh) * ct) / 100);
+  return { saved: eur(t.used === null || t.bought === null ? null : t.used - t.bought, price), earned: eur(t.fed, feedIn), paid: eur(t.bought, price) };
 }
 
 // ---------- Speicher ----------
