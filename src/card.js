@@ -10,6 +10,7 @@ import {
   glow,
   fromEnergy,
   fromWeather,
+  plausible,
   dayTotal,
   hourly,
   profile,
@@ -24,7 +25,7 @@ import {
   scale,
 } from './logic.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const MINUTE = 60000;
@@ -281,7 +282,7 @@ class HaEnergyCard extends HTMLElement {
       return { face, p: [0, 2, 4, 6].map((i) => [p[i] * PIC_W, p[i + 1] * PIC_H]) };
     });
     this._config = c;
-    this._broken = new Set();
+    this._pics = this._pics || {};
     this._samples = [];
     this._seen = null;
     this._parts = {};
@@ -343,11 +344,6 @@ class HaEnergyCard extends HTMLElement {
     this._root = this.shadowRoot;
     this._stage = this._root.getElementById('stage');
     this._root.addEventListener('click', (ev) => ev.composedPath().some((n) => n.id === 'more') && this._navigate());
-    const img = this._root.getElementById('pic');
-    img.addEventListener('error', () => {
-      this._broken.add(img.getAttribute('src'));
-      this._queue();
-    });
     this._parts = {};
     this._watch();
     this._fit();
@@ -386,8 +382,22 @@ class HaEnergyCard extends HTMLElement {
     const minute = Math.floor(this._now().getTime() / MINUTE);
     if (minute !== this._minute) {
       this._minute = minute;
+      for (const [src, state] of Object.entries(this._pics)) if (state === 'fehlt') this._tryPicture(src);
       this._queue();
     }
+  }
+
+  /** Bild im Hintergrund laden; was fehlt, wird jede Minute noch einmal versucht (z. B. nach einem Neustart). */
+  _tryPicture(src) {
+    const img = new Image();
+    const done = (state) => {
+      if (this._pics[src] === state) return;
+      this._pics[src] = state;
+      this._queue();
+    };
+    img.onload = () => done('da');
+    img.onerror = () => done('fehlt');
+    img.src = src;
   }
 
   // ---------- Daten holen ----------
@@ -426,25 +436,28 @@ class HaEnergyCard extends HTMLElement {
     const now = this._now().getTime();
     let map = null;
     let error = null;
+    let odd = false;
     if (c.forecast !== 'weather') {
       try {
         map = fromEnergy(await this._hass.callWS({ type: 'energy/solar_forecast' }));
+        odd = !!map && !plausible(map, this._roof, ...this._place(), now);
       } catch (e) {
         error = e;
       }
     }
-    if (!map && c.forecast !== 'energy' && c.weather) {
+    let guess = null;
+    if ((!map || odd) && c.forecast !== 'energy' && c.weather) {
       try {
         const res = await this._hass.callWS({ type: 'call_service', domain: 'weather', service: 'get_forecasts', service_data: { type: 'hourly' }, target: { entity_id: c.weather }, return_response: true });
         const one = res && res.response && res.response[c.weather];
-        map = fromWeather(one && one.forecast, this._roof, ...this._place(), now);
-        if (map) error = null;
+        guess = fromWeather(one && one.forecast, this._roof, ...this._place(), now);
       } catch (e) {
         error = e;
       }
     }
-    if (map) this._forecast = { map, at: now };
-    else if (error) throw error;
+    if (odd) console.warn('ha-energy-card: Die Solarprognose aus dem Energie-Dashboard ist viel zu niedrig. Stimmt dort die Leistung in Watt?');
+    if (guess || map) this._forecast = { map: guess || map, guess: !!guess, odd, at: now };
+    else throw error || new Error('keine Prognose');
   }
 
   _stats(ids, period, start) {
@@ -458,6 +471,7 @@ class HaEnergyCard extends HTMLElement {
     const res = await this._stats([en.solar, en.house, grid].filter(Boolean), '5minute', start);
     // Ein gemeinsamer Netzsensor zählt nur, solange Strom gekauft wird
     const buy = (rows) => (en.grid ? list(rows).map((r) => ({ ...r, mean: Math.max(0, en.invert_grid ? -r.mean : r.mean) })) : rows);
+    if (![en.solar, en.house].some((id) => list(res[id]).length)) throw new Error('noch keine Statistik für heute');
     this._hours = { day: start, solar: hourly(res[en.solar]), house: hourly(res[en.house]), grid: hourly(buy(res[grid])) };
   }
 
@@ -517,12 +531,17 @@ class HaEnergyCard extends HTMLElement {
     const night = sun ? sun.el < -2 && !light : !light;
     const src = (night && pic.night) || pic.day || '';
     const img = this._root.getElementById('pic');
-    const photo = src && !this._broken.has(src);
-    if (photo && img.getAttribute('src') !== src) img.setAttribute('src', src);
-    img.hidden = !photo;
+    if (src && !this._pics[src]) {
+      this._pics[src] = 'lädt';
+      this._tryPicture(src);
+    }
+    const photo = src && this._pics[src] !== 'fehlt';
+    if (photo && this._pics[src] === 'da' && img.getAttribute('src') !== src) img.setAttribute('src', src);
+    img.hidden = !photo || !img.getAttribute('src');
     const house = photo ? { svg: '', panels: this._panels } : drawnHouse(this._roof, night);
     const shine = sun ? glow(sun, this._roof, n.pv) : this._roof.map(() => (light ? 0.8 : 0));
     let s = house.svg + glowLayer(house.panels, shine) + ribbons(flows(n)) + boxes(n, batSub);
+    if (src && !photo) s += T(0, 430, `Bild fehlt: ${src}`, 13, 600, 'var(--muted)');
     s += T(0, 18, 'Dach', 17, 600, 'var(--muted)');
     s += n.pv !== null && !light && (night || (sun && sun.el <= 0)) ? T(0, 52, 'keine', 28) + T(0, 84, 'Sonne', 28) : KW(-2, 70, n.pv, 54);
     this._put('flow', s);
@@ -544,7 +563,7 @@ class HaEnergyCard extends HTMLElement {
 
     const legend = (color, t) => `<i style="background:var(--${color})"></i>${t}`;
     this._put('chart', map
-      ? `<h3>Sonne ${day ? 'morgen' : 'heute'}<span>${legend('grid', 'braucht das Haus')}${legend('accent', 'übrig')}${legend('good', 'gute Zeit')}</span></h3>${chart(bars(map, use, day, now, hours.solar), rec ? rec.items : [], now, !day)}`
+      ? `<h3>Sonne ${day ? 'morgen' : 'heute'}${this._forecast.guess ? ', aus dem Wetter geschätzt' : ''}<span>${legend('grid', 'braucht das Haus')}${legend('accent', 'übrig')}${legend('good', 'gute Zeit')}</span></h3>${chart(bars(map, use, day, now, hours.solar), rec ? rec.items : [], now, !day)}`
       : `<h3>Sonne heute</h3><div class="empty">${waiting ? 'Prognose wird geladen …' : '<b>Keine Sonnenprognose</b>In Home Assistant Forecast.Solar einrichten und im Energie-Dashboard der Solaranlage zuordnen, oder in der Karte „weather“ und „roof“ angeben.'}</div>`);
 
     const max = Math.max(10, a || 0, b || 0);
@@ -553,7 +572,7 @@ class HaEnergyCard extends HTMLElement {
     const stat = (v, unit, t, digits) => `<div><b>${v === null ? '–' : `${de(v, digits)} ${unit}`}</b><span>${t}</span></div>`;
     this._put('days', `<h3>Heute und morgen<span>${left > 0.5 ? `heute noch ${Math.round(left)} kWh` : ''}</span></h3><div class="cmp">${bar('Heute', a)}${bar('Morgen', b)}</div>
 <div class="msg">${esc(big)}</div><div>${esc(small)}</div>
-<h3 class="so">Heute bisher</h3><div class="stats">${stat(sofar.share, '%', 'eigener Strom', 0)}${stat(sofar.produced, 'kWh', 'erzeugt', 1)}${stat(sofar.bought, 'kWh', 'aus dem Netz', 1)}</div>`);
+<h3 class="so">Heute bisher${this._loads.today && this._loads.today.done && !hours.day ? '<span>noch keine Statistik</span>' : ''}</h3><div class="stats">${stat(sofar.share, '%', 'eigener Strom', 0)}${stat(sofar.produced, 'kWh', 'erzeugt', 1)}${stat(sofar.bought, 'kWh', 'aus dem Netz', 1)}</div>`);
   }
 
   static getStubConfig(hass) {
