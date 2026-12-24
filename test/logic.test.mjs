@@ -152,3 +152,13 @@ test('Verlauf ohne Statistik: über die Stundengrenze, mit Lücke', () => {
   const m = L.fromHistory([{ s: '1000', lu: lu(-1) }, { s: '2000', lu: lu(0.5) }, { s: 'unavailable', lu: lu(1.5) }, { s: '500', lu: lu(2) }], 0.001, day, day + 3 * L.HOUR);
   assert.deepEqual([...m.values()], [1.5, 1, 0.5]);
 });
+
+test('Notstromreserve: Zahl oder Entität, entladen nur bis dorthin', () => {
+  assert.equal(L.readReserve(67, {}), 67);
+  assert.equal(L.readReserve(undefined, {}), 0);
+  assert.equal(L.readReserve('sensor.r', { 'sensor.r': { state: '30' } }), 30);
+  assert.equal(L.readReserve('sensor.r', {}), 0);
+  const o = { capacity: 10, use: flat, now: day + 10 * L.HOUR, map: null, reserve: 20 };
+  assert.equal(L.batteryText({ soc: 50, bat: -3 }, o), 'Reserve ab 11 Uhr');
+  assert.equal(L.batteryText({ soc: 20, bat: -3 }, o), 'aus der Reserve');
+});

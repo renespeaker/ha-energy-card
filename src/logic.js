@@ -246,16 +246,24 @@ const clock = (t) => {
   return d.getMinutes() ? `${d.getHours()}:${two(d.getMinutes())} Uhr` : `${d.getHours()} Uhr`;
 };
 
-/** Zweite Zeile im Speicher: wann er voll oder leer ist. */
+/** Notstromreserve in % aus der Konfiguration: Zahl oder Entität; 0, wenn es keine gibt. */
+export function readReserve(v, states) {
+  const n = typeof v === 'string' && v.includes('.') && Number.isNaN(Number(v)) ? number(states, v) : Number(v || 0);
+  return Number.isFinite(n) ? clamp(n || 0, 0, 100) : 0;
+}
+
+/** Zweite Zeile im Speicher: wann er voll, leer oder bei der Reserve ist. */
 export function batteryText(n, o) {
   const { capacity, map, use, now } = o;
   if (n.soc === null) return '';
   if (n.soc >= 99.5) return '';
   if (!capacity || n.bat === null) return '';
   if (n.bat <= -IDLE) {
-    if (n.soc < 1) return '';
-    const end = now + ((n.soc / 100) * capacity / -n.bat) * HOUR;
-    return end - now > 18 * HOUR ? 'reicht bis morgen' : `leer gegen ${clock(end)}`;
+    const usable = n.soc - (o.reserve || 0);
+    if (usable < 1) return o.reserve ? 'aus der Reserve' : '';
+    const end = now + ((usable / 100) * capacity / -n.bat) * HOUR;
+    if (end - now > 18 * HOUR) return 'reicht bis morgen';
+    return `${o.reserve ? 'Reserve ab' : 'leer gegen'} ${clock(end)}`;
   }
   if (n.bat < IDLE) return '';
   let missing = (1 - n.soc / 100) * capacity;

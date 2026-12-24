@@ -29,6 +29,7 @@ Verläufe über Wochen und Monate zeigt das Energie-Dashboard von Home Assistant
 | `energy.grid_import`, `energy.grid_export` | Bezug und Einspeisung. Statt beider geht ein gemeinsamer Sensor `energy.grid` (plus Bezug, `invert_grid: true` dreht das um) |
 | `energy.today` | Eigene Tageswerte: `autarky` (%), `produced` und `bought` (kWh) |
 | `capacity`, `charge_max` | Nutzbarer Speicher in kWh und höchste Ladeleistung in kW, für „voll gegen“ und „leer gegen“ |
+| `reserve` | Notstromreserve in % (Zahl oder Entität). Die Karte zeichnet sie als Linie in den Speicher und rechnet die Entladung nur bis dorthin |
 | `forecast` | `auto` (Standard), `energy` oder `weather`, siehe unten |
 | `weather` | Wetter-Entität mit stündlicher Vorhersage |
 | `roof` | Je Dachseite `azimuth` (0 Norden, 90 Osten, 180 Süden), `tilt` und `kwp` |
