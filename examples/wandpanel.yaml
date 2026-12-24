@@ -1,0 +1,21 @@
+# Eigene Ansicht „Energie“ fürs Wall Panel (1280 × 1024)
+type: panel
+title: Energie
+path: energie
+icon: mdi:solar-power
+cards:
+  - type: custom:ha-energy-card
+    theme: auto
+    navigation_path: /energy          # Ziel des Knopfs „Verlauf“
+    capacity: 10                      # nutzbarer Speicher in kWh
+    energy:                           # Leistungen in W oder kW
+      solar: sensor.solar_power
+      soc: sensor.battery_state_of_charge
+      battery: sensor.battery_power   # plus lädt, minus entlädt; sonst invert_battery: true
+      house: sensor.house_power
+      grid_import: sensor.grid_import_power
+      grid_export: sensor.grid_export_power
+    weather: weather.forecast_home    # Ersatz, falls keine Solarprognose eingerichtet ist
+    roof:                             # je Dachseite Himmelsrichtung (180 = Süden), Neigung, kWp
+      - {azimuth: 180, tilt: 30, kwp: 6}
+      - {azimuth: 270, tilt: 30, kwp: 4}

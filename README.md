@@ -1,3 +1,55 @@
 # Energie-Karte fürs Wall Panel
 
-Karte für Home Assistant. Der Inhalt kommt mit dem ersten Pull Request.
+Eine Seite für Home Assistant, gebaut für ein Wall Panel (1280 × 1024, quer): Was macht der Sonnenstrom gerade, und wann lohnt es sich, Spülmaschine, Waschmaschine und Trockner einzuschalten?
+
+![Energie-Karte mit Beispieldaten, tagsüber](docs/vorschau.png)
+
+[Winterabend, dunkel](docs/vorschau-abend.png). *Alle Werte sind ausgedacht.*
+
+Gleiches Aussehen wie die anderen Wall-Panel-Karten, siehe [docs/design-system.md](docs/design-system.md).
+
+## Was die Karte zeigt
+
+- **Jetzt:** Dach, Speicher, Haus und Netz. Die Bänder sind so breit wie die Leistung. Gelb ist eigener Strom, Grau kommt aus dem Netz. Die Solarmodule leuchten nach Sonnenstand und Leistung, die sonnigste Dachseite am hellsten. Das ist berechnet, nicht je Modul gemessen.
+- **Wann einschalten:** je Gerät die erste Zeit, zu der die Sonne mindestens 90 % des Bedarfs deckt, den das Haus nicht selbst braucht. Die Geräte teilen sich die Sonne, der Trockner kommt nach der Wäsche. Reicht es heute nicht, steht dort die Zeit für morgen. Grün heißt: jetzt. Ob der Speicher noch laden will, zählt nicht mit, denn direkt genutzter Strom hat keinen Speicherverlust.
+- **Sonne heute oder morgen:** Balken je Stunde. Vergangene Stunden sind gemessen, der Rest ist Prognose.
+- **Heute bisher:** aus der Statistik von Home Assistant berechnet, oder aus eigenen Sensoren.
+
+Verläufe über Wochen und Monate zeigt das Energie-Dashboard von Home Assistant besser; der Knopf „Verlauf“ führt dorthin.
+
+## Einbau
+
+1. HACS → **Benutzerdefinierte Repositories** → `https://github.com/renespeaker/ha-energy-card`, Typ **Dashboard**, herunterladen, Browser neu laden.
+2. Eine Ansicht vom Typ **Panel (eine Karte)** anlegen, siehe [examples/wandpanel.yaml](examples/wandpanel.yaml).
+
+| Option | Bedeutung |
+|---|---|
+| `energy.solar`, `energy.house` | **Pflicht.** Leistung des Dachs und Verbrauch des Hauses |
+| `energy.soc`, `energy.battery` | Ladestand in % und Leistung des Speichers (plus lädt, minus entlädt; `invert_battery: true` dreht das um) |
+| `energy.grid_import`, `energy.grid_export` | Bezug und Einspeisung. Statt beider geht ein gemeinsamer Sensor `energy.grid` (plus Bezug, `invert_grid: true` dreht das um) |
+| `energy.today` | Eigene Tageswerte: `autarky` (%), `produced` und `bought` (kWh) |
+| `capacity`, `charge_max` | Nutzbarer Speicher in kWh und höchste Ladeleistung in kW, für „voll gegen“ und „leer gegen“ |
+| `forecast` | `auto` (Standard), `energy` oder `weather`, siehe unten |
+| `weather` | Wetter-Entität mit stündlicher Vorhersage |
+| `roof` | Je Dachseite `azimuth` (0 Norden, 90 Osten, 180 Süden), `tilt` und `kwp` |
+| `devices` | `dishwasher`, `washer`, `dryer`: `false` blendet das Gerät aus, sonst `need` (kW im Mittel), `hours`, `name`, `short`, `state` und `finish` (Entitäten) |
+| `picture` | Eigenes Hausbild: `day`, `night` und `panels`, siehe unten |
+| `navigation_path` | Ziel des Knopfs „Verlauf“ |
+| `latitude`, `longitude` | Nur nötig, wenn der Ort von Home Assistant nicht passt |
+| `theme` | `light` (Standard), `dark` oder `auto` (folgt Home Assistant) |
+
+**Prognose:** Ist im Energie-Dashboard der Solaranlage eine Prognose zugeordnet, zum Beispiel [Forecast.Solar](https://www.home-assistant.io/integrations/forecast_solar/), nimmt die Karte diese. Sonst schätzt sie aus Sonnenstand, `roof` und der stündlichen Bewölkung von `weather`. Diese Schätzung ist gröber und kennt keinen Schatten.
+
+**Geräte:** Spülmaschine, Waschmaschine und Trockner aus der Integration Home Connect erkennt die Karte von selbst und zeigt, wenn sie laufen. Vorgabe sind 2 Stunden mit 1 kW im Mittel, beim Trockner 0,7 kW.
+
+**Eigenes Hausbild:** `day` und `night` sind Bilder aus `/config/www` (Adresse `/local/…`), Seitenverhältnis 1,12 : 1, am besten mit durchsichtigem Hintergrund. `panels` enthält je Modul `[azimuth, x1, y1, x2, y2, x3, y3, x4, y4]` mit den Ecken als Anteil von Breite und Höhe; `azimuth` muss in `roof` stehen. Ohne Bild zeichnet die Karte ein einfaches Haus.
+
+## Entwickeln
+
+```sh
+npm test                # Logik-Tests
+npm run build           # dist/ha-energy-card.js aus src/ bauen
+node test/preview.mjs   # Vorschaubilder in docs/ (braucht Playwright)
+```
+
+Lizenz: [MIT](LICENSE)
