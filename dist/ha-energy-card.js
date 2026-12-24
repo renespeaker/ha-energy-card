@@ -114,7 +114,7 @@ function glow(sun, faces, pv) {
   const light = faces.map((f) => facing(sun, f.azimuth, f.tilt));
   const max = Math.max(...light);
   const clear = faces.reduce((a, f) => a + clearSky(sun, f), 0);
-  const strength = 0.4 + 0.6 * clamp(clear > 0 ? pv / (0.8 * clear) : 1, 0, 1);
+  const strength = 0.22 + 0.78 * clamp(clear > 0 ? pv / (0.8 * clear) : 1, 0, 1);
   return light.map((v) => (max > 0 ? (v / max) ** 1.6 : 1) * strength);
 }
 
@@ -196,6 +196,28 @@ function hourly(rows) {
   return out;
 }
 
+/**
+ * Aufgezeichnete Zustände ({ s, lu }) zu kWh je Stunde, für Sensoren ohne Statistik. Jeder Wert gilt bis zum
+ * nächsten, Lücken („unavailable“) zählen nicht.
+ */
+function fromHistory(rows, factor, from, to) {
+  const out = new Map();
+  const list = rows || [];
+  list.forEach((r, i) => {
+    const v = r.s === '' ? NaN : Number(r.s) * factor;
+    if (!Number.isFinite(v)) return;
+    let t = Math.max(from, r.lu * 1000);
+    const end = Math.min(to, i + 1 < list.length ? list[i + 1].lu * 1000 : to);
+    while (t < end) {
+      const h = hourStart(t);
+      const next = Math.min(end, h + HOUR);
+      out.set(h, (out.get(h) || 0) + (v * (next - t)) / HOUR);
+      t = next;
+    }
+  });
+  return out;
+}
+
 /** Üblicher Verbrauch je Tagesstunde (kW): Median der letzten Tage; ohne Daten 0,6 kW. */
 function profile(rows) {
   const by = Array.from({ length: 24 }, () => []);
@@ -226,16 +248,24 @@ const clock = (t) => {
   return d.getMinutes() ? `${d.getHours()}:${two(d.getMinutes())} Uhr` : `${d.getHours()} Uhr`;
 };
 
-/** Zweite Zeile im Speicher: wann er voll oder leer ist. */
+/** Notstromreserve in % aus der Konfiguration: Zahl oder Entität; 0, wenn es keine gibt. */
+function readReserve(v, states) {
+  const n = typeof v === 'string' && v.includes('.') && Number.isNaN(Number(v)) ? number(states, v) : Number(v || 0);
+  return Number.isFinite(n) ? clamp(n || 0, 0, 100) : 0;
+}
+
+/** Zweite Zeile im Speicher: wann er voll, leer oder bei der Reserve ist. */
 function batteryText(n, o) {
   const { capacity, map, use, now } = o;
   if (n.soc === null) return '';
   if (n.soc >= 99.5) return '';
   if (!capacity || n.bat === null) return '';
   if (n.bat <= -IDLE) {
-    if (n.soc < 1) return '';
-    const end = now + ((n.soc / 100) * capacity / -n.bat) * HOUR;
-    return end - now > 18 * HOUR ? 'reicht bis morgen' : `leer gegen ${clock(end)}`;
+    const usable = n.soc - (o.reserve || 0);
+    if (usable < 1) return o.reserve ? 'aus der Reserve' : '';
+    const end = now + ((usable / 100) * capacity / -n.bat) * HOUR;
+    if (end - now > 18 * HOUR) return 'reicht bis morgen';
+    return `${o.reserve ? 'Reserve ab' : 'leer gegen'} ${clock(end)}`;
   }
   if (n.bat < IDLE) return '';
   let missing = (1 - n.soc / 100) * capacity;
@@ -329,7 +359,7 @@ const uhr = (t) => (/Uhr/.test(hhmm(t)) ? hhmm(t) : `${hhmm(t)} Uhr`);
 /** Texte einer Gerätezeile: Grund, große Angabe, kleine Angabe. */
 function deviceText(x, day, names) {
   if (x.state === 'running') return { why: 'läuft gerade', big: 'Läuft', small: x.finish ? `bis ${uhr(x.finish)}` : '' };
-  if (x.state === 'none') return { why: 'dafür reicht die Sonne nicht', big: 'keine Sonne', small: 'heute und morgen' };
+  if (x.state === 'none') return { why: 'heute und morgen kein Überschuss', big: 'Jederzeit', small: '' };
   const why = x.waits === 'after' ? `nach der ${names[x.after]}` : x.state === 'now' ? 'die Sonne reicht jetzt' : x.waits === 'others' ? 'dann reicht es für beide' : 'dann reicht die Sonne';
   if (day) return { why, big: hhmm(x.first), small: 'morgen' };
   const small = x.last > x.first ? `starten bis ${hhmm(x.last)}` : 'nur kurz';
@@ -343,7 +373,7 @@ function headline(rec, missing) {
   const w = rec.items.filter((x) => x.first);
   if (!w.length) {
     const r = rec.items.filter((x) => x.state === 'running').map((x) => x.short);
-    return r.length ? `${r.join(' und ')} läuft` : 'Heute und morgen zu wenig Sonne zum Waschen und Spülen';
+    return r.length ? `${r.join(' und ')} läuft` : 'Heute und morgen kein Überschuss, einschalten, wann es passt';
   }
   const go = w.filter((x) => x.state === 'now').map((x) => x.short);
   if (go.length > 1) return `${go.slice(0, -1).join(', ')} und ${go.at(-1)} jetzt`;
@@ -424,7 +454,7 @@ function scale(max) {
 }
 
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const MINUTE = 60000;
@@ -482,7 +512,7 @@ h3 i{width:11px;height:11px;border-radius:3px;display:inline-block;margin:0 6px 
 .dev .w{margin-left:auto;text-align:right;font-size:28px;font-weight:700;line-height:1.1;white-space:nowrap}
 .dev .w small{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-top:2px}
 .dev.now{background:var(--good);color:#0F1418}.dev.now .s,.dev.now .w small{color:inherit}
-.dev.none .w{font-size:18px;color:var(--muted)}
+.dev.none .w{font-size:20px;color:var(--muted)}
 .cmp{display:grid;grid-template-columns:64px 1fr 74px;gap:12px;align-items:center;font-weight:600}
 .cmp i{height:26px;min-width:2px;border-radius:0 4px 4px 0;background:var(--accent);display:block}.cmp b{text-align:right}
 .msg{font-size:24px;font-weight:700;margin-top:22px;line-height:1.25}.msg+div{color:var(--muted);margin-top:4px}
@@ -604,15 +634,16 @@ function ribbons(f) {
   return s;
 }
 
-function boxes(n, batSub) {
+function boxes(n, batSub, reserve) {
   let s = '';
   for (const i of [0, 1, 2]) s += `<rect x="${BX}" y="${boxTop(i)}" width="${BW}" height="${BH}" rx="10" fill="var(--inner)"/>`;
   if (n.soc !== null) {
     const h = (BH * n.soc) / 100;
     s += `<clipPath id="bx"><rect x="${BX}" y="0" width="${BW}" height="${BH}" rx="10"/></clipPath><rect x="${BX}" y="${BH - h}" width="${BW}" height="${h}" clip-path="url(#bx)" fill="var(--accent)" opacity=".36"/>`;
+    if (reserve) s += `<path d="M${BX} ${BH - (BH * reserve) / 100}h${BW}" stroke="var(--text)" stroke-width="1.5" stroke-dasharray="4 4" opacity=".45" clip-path="url(#bx)"/>`;
   }
   const name = (i, t) => T(BX + 18, boxTop(i) + 28, t, 15, 600, 'var(--muted)');
-  const quiet = n.bat === null ? '' : n.soc !== null && n.soc >= 99.5 ? 'voll geladen' : 'ruht';
+  const quiet = n.bat === null ? '' : n.soc !== null && n.soc >= 99.5 ? 'voll geladen' : reserve && n.soc !== null && n.soc <= reserve + 1.5 ? 'Notstromreserve' : 'ruht';
   const does = n.bat !== null && Math.abs(n.bat) >= 0.05 ? `${n.bat > 0 ? 'lädt' : 'entlädt'} ${de(Math.abs(n.bat))} kW` : quiet;
   s += name(0, 'Speicher') + T(BX + 17, 65, n.soc === null ? '–' : `${Math.round(n.soc)} %`, 38) + T(BX + 18, batSub ? 88 : 98, does, 16) + (batSub ? T(BX + 18, 107, batSub, 14, 600) : '');
   s += name(1, 'Haus') + KW(BX + 17, boxTop(1) + 72, n.house, 42) + T(BX + 18, boxTop(1) + 98, n.house === null ? '' : 'verbraucht', 16);
@@ -694,7 +725,7 @@ class HaEnergyCard extends HTMLElement {
     if (!this._config) return;
     if (this.isConnected && !this._root) this._build();
     const en = this._config.energy;
-    const ids = ['solar', 'soc', 'battery', 'house', 'grid', 'grid_import', 'grid_export'].map((k) => en[k]).concat(Object.values(en.today || {}));
+    const ids = ['solar', 'soc', 'battery', 'house', 'grid', 'grid_import', 'grid_export'].map((k) => en[k]).concat(Object.values(en.today || {}), this._config.reserve);
     const seen = [!!(hass && hass.themes && hass.themes.darkMode), ...ids.map((id) => hass && hass.states && hass.states[id])];
     if (!this._seen || seen.some((s, i) => s !== this._seen[i])) {
       this._seen = seen;
@@ -863,6 +894,13 @@ class HaEnergyCard extends HTMLElement {
     return this._hass.callWS({ type: 'recorder/statistics_during_period', start_time: new Date(start).toISOString(), statistic_ids: ids, period, types: ['mean'], units: { power: 'kW' } });
   }
 
+  /** Verlauf statt Statistik: für Sensoren, die Home Assistant nicht in die Statistik aufnimmt. */
+  async _history(ids, from, to) {
+    const res = await this._hass.callWS({ type: 'history/history_during_period', start_time: new Date(from).toISOString(), entity_ids: ids, minimal_response: true, no_attributes: true });
+    const unit = (id) => ({ W: 0.001, kW: 1, MW: 1000 }[((this._hass.states[id] || {}).attributes || {}).unit_of_measurement] ?? 0.001);
+    return (id, change = (v) => Math.abs(v)) => fromHistory(list(res[id]).map((r) => ({ lu: r.lu, s: Number.isFinite(parseFloat(r.s)) ? change(Number(r.s)) : '' })), unit(id), from, to);
+  }
+
   async _loadToday() {
     const en = this._config.energy;
     const start = dayStart(this._now());
@@ -870,14 +908,33 @@ class HaEnergyCard extends HTMLElement {
     const res = await this._stats([en.solar, en.house, grid].filter(Boolean), '5minute', start);
     // Ein gemeinsamer Netzsensor zählt nur, solange Strom gekauft wird
     const buy = (rows) => (en.grid ? list(rows).map((r) => ({ ...r, mean: Math.max(0, en.invert_grid ? -r.mean : r.mean) })) : rows);
-    if (![en.solar, en.house].some((id) => list(res[id]).length)) throw new Error('noch keine Statistik für heute');
+    if (![en.solar, en.house].every((id) => list(res[id]).length)) {
+      // Nur ab der zuletzt angefangenen Stunde nachladen, die vollen Stunden stehen schon fest
+      const old = this._hours && this._hours.day === start && this._hours.at ? this._hours : null;
+      const from = old ? hourStart(old.at) : start;
+      const now = this._now().getTime();
+      const sum = await this._history([en.solar, en.house, grid].filter(Boolean), from, now);
+      const join = (key, map) => new Map([...(old ? old[key] : [])].filter(([h]) => h < from).concat([...map]));
+      const buyOnly = en.grid ? (v) => Math.max(0, en.invert_grid ? -v : v) : undefined;
+      const next = { day: start, at: now, solar: join('solar', sum(en.solar)), house: join('house', sum(en.house)), grid: grid ? join('grid', sum(grid, buyOnly)) : new Map() };
+      if (!next.solar.size && !next.house.size) throw new Error('kein Verlauf für heute');
+      this._hours = next;
+      return;
+    }
     this._hours = { day: start, solar: hourly(res[en.solar]), house: hourly(res[en.house]), grid: hourly(buy(res[grid])) };
   }
 
   async _loadUse() {
     const id = this._config.energy.house;
     const res = await this._stats([id], 'hour', dayStart(this._now(), -7));
-    this._use = profile(res[id]);
+    let rows = list(res[id]);
+    if (!rows.length) {
+      const from = dayStart(this._now(), -2);
+      const to = hourStart(this._now().getTime());
+      rows = [...(await this._history([id], from, to))(id)].map(([start, mean]) => ({ start, mean }));
+      if (!rows.length) throw new Error('kein Verlauf zum Verbrauch');
+    }
+    this._use = profile(rows);
   }
 
   // ---------- Zeichnen ----------
@@ -920,11 +977,12 @@ class HaEnergyCard extends HTMLElement {
     this._put('head', `<div class="ico">${ic('bolt')}</div><div class="t"><b>${esc(c.title)}</b><span>${esc(line)}</span></div>${c.navigation_path ? `<button class="more" id="more">Verlauf${ic('go')}</button>` : ''}
 <div class="clock"><b>${two(d.getHours())}:${two(d.getMinutes())}</b><span>${esc(d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' }))}</span></div>`);
 
-    this._drawFlow(n, sun, batteryText(n, { capacity: Number(c.capacity) || 0, charge_max: Number(c.charge_max) || 0, map, use, now }));
+    const reserve = readReserve(c.reserve, states);
+    this._drawFlow(n, sun, reserve, batteryText(n, { reserve, capacity: Number(c.capacity) || 0, charge_max: Number(c.charge_max) || 0, map, use, now }));
     this._drawPlan(rec, map, use, hours, devices, now, waiting);
   }
 
-  _drawFlow(n, sun, batSub) {
+  _drawFlow(n, sun, reserve, batSub) {
     const pic = this._config.picture || {};
     const light = n.pv > 0.05;
     const night = sun ? sun.el < -2 && !light : !light;
@@ -939,7 +997,7 @@ class HaEnergyCard extends HTMLElement {
     img.hidden = !photo || !img.getAttribute('src');
     const house = photo ? { svg: '', panels: this._panels } : drawnHouse(this._roof, night);
     const shine = sun ? glow(sun, this._roof, n.pv) : this._roof.map(() => (light ? 0.8 : 0));
-    let s = house.svg + glowLayer(house.panels, shine) + ribbons(flows(n)) + boxes(n, batSub);
+    let s = house.svg + glowLayer(house.panels, shine) + ribbons(flows(n)) + boxes(n, batSub, reserve);
     if (src && !photo) s += T(0, 430, `Bild fehlt: ${src}`, 13, 600, 'var(--muted)');
     s += T(0, 18, 'Dach', 17, 600, 'var(--muted)');
     s += n.pv !== null && !light && (night || (sun && sun.el <= 0)) ? T(0, 52, 'keine', 28) + T(0, 84, 'Sonne', 28) : KW(-2, 70, n.pv, 54);
@@ -971,7 +1029,7 @@ class HaEnergyCard extends HTMLElement {
     const stat = (v, unit, t, digits) => `<div><b>${v === null ? '–' : `${de(v, digits)} ${unit}`}</b><span>${t}</span></div>`;
     this._put('days', `<h3>Heute und morgen<span>${left > 0.5 ? `heute noch ${Math.round(left)} kWh` : ''}</span></h3><div class="cmp">${bar('Heute', a)}${bar('Morgen', b)}</div>
 <div class="msg">${esc(big)}</div><div>${esc(small)}</div>
-<h3 class="so">Heute bisher${this._loads.today && this._loads.today.done && !hours.day ? '<span>noch keine Statistik</span>' : ''}</h3><div class="stats">${stat(sofar.share, '%', 'eigener Strom', 0)}${stat(sofar.produced, 'kWh', 'erzeugt', 1)}${stat(sofar.bought, 'kWh', 'aus dem Netz', 1)}</div>`);
+<h3 class="so">Heute bisher${this._loads.today && this._loads.today.done && !hours.day ? '<span>noch keine Werte</span>' : ''}</h3><div class="stats">${stat(sofar.share, '%', 'eigener Strom', 0)}${stat(sofar.produced, 'kWh', 'erzeugt', 1)}${stat(sofar.bought, 'kWh', 'aus dem Netz', 1)}</div>`);
   }
 
   static getStubConfig(hass) {

@@ -112,7 +112,7 @@ export function glow(sun, faces, pv) {
   const light = faces.map((f) => facing(sun, f.azimuth, f.tilt));
   const max = Math.max(...light);
   const clear = faces.reduce((a, f) => a + clearSky(sun, f), 0);
-  const strength = 0.4 + 0.6 * clamp(clear > 0 ? pv / (0.8 * clear) : 1, 0, 1);
+  const strength = 0.22 + 0.78 * clamp(clear > 0 ? pv / (0.8 * clear) : 1, 0, 1);
   return light.map((v) => (max > 0 ? (v / max) ** 1.6 : 1) * strength);
 }
 
@@ -194,6 +194,28 @@ export function hourly(rows) {
   return out;
 }
 
+/**
+ * Aufgezeichnete Zustände ({ s, lu }) zu kWh je Stunde, für Sensoren ohne Statistik. Jeder Wert gilt bis zum
+ * nächsten, Lücken („unavailable“) zählen nicht.
+ */
+export function fromHistory(rows, factor, from, to) {
+  const out = new Map();
+  const list = rows || [];
+  list.forEach((r, i) => {
+    const v = r.s === '' ? NaN : Number(r.s) * factor;
+    if (!Number.isFinite(v)) return;
+    let t = Math.max(from, r.lu * 1000);
+    const end = Math.min(to, i + 1 < list.length ? list[i + 1].lu * 1000 : to);
+    while (t < end) {
+      const h = hourStart(t);
+      const next = Math.min(end, h + HOUR);
+      out.set(h, (out.get(h) || 0) + (v * (next - t)) / HOUR);
+      t = next;
+    }
+  });
+  return out;
+}
+
 /** Üblicher Verbrauch je Tagesstunde (kW): Median der letzten Tage; ohne Daten 0,6 kW. */
 export function profile(rows) {
   const by = Array.from({ length: 24 }, () => []);
@@ -224,16 +246,24 @@ const clock = (t) => {
   return d.getMinutes() ? `${d.getHours()}:${two(d.getMinutes())} Uhr` : `${d.getHours()} Uhr`;
 };
 
-/** Zweite Zeile im Speicher: wann er voll oder leer ist. */
+/** Notstromreserve in % aus der Konfiguration: Zahl oder Entität; 0, wenn es keine gibt. */
+export function readReserve(v, states) {
+  const n = typeof v === 'string' && v.includes('.') && Number.isNaN(Number(v)) ? number(states, v) : Number(v || 0);
+  return Number.isFinite(n) ? clamp(n || 0, 0, 100) : 0;
+}
+
+/** Zweite Zeile im Speicher: wann er voll, leer oder bei der Reserve ist. */
 export function batteryText(n, o) {
   const { capacity, map, use, now } = o;
   if (n.soc === null) return '';
   if (n.soc >= 99.5) return '';
   if (!capacity || n.bat === null) return '';
   if (n.bat <= -IDLE) {
-    if (n.soc < 1) return '';
-    const end = now + ((n.soc / 100) * capacity / -n.bat) * HOUR;
-    return end - now > 18 * HOUR ? 'reicht bis morgen' : `leer gegen ${clock(end)}`;
+    const usable = n.soc - (o.reserve || 0);
+    if (usable < 1) return o.reserve ? 'aus der Reserve' : '';
+    const end = now + ((usable / 100) * capacity / -n.bat) * HOUR;
+    if (end - now > 18 * HOUR) return 'reicht bis morgen';
+    return `${o.reserve ? 'Reserve ab' : 'leer gegen'} ${clock(end)}`;
   }
   if (n.bat < IDLE) return '';
   let missing = (1 - n.soc / 100) * capacity;
@@ -327,7 +357,7 @@ const uhr = (t) => (/Uhr/.test(hhmm(t)) ? hhmm(t) : `${hhmm(t)} Uhr`);
 /** Texte einer Gerätezeile: Grund, große Angabe, kleine Angabe. */
 export function deviceText(x, day, names) {
   if (x.state === 'running') return { why: 'läuft gerade', big: 'Läuft', small: x.finish ? `bis ${uhr(x.finish)}` : '' };
-  if (x.state === 'none') return { why: 'dafür reicht die Sonne nicht', big: 'keine Sonne', small: 'heute und morgen' };
+  if (x.state === 'none') return { why: 'heute und morgen kein Überschuss', big: 'Jederzeit', small: '' };
   const why = x.waits === 'after' ? `nach der ${names[x.after]}` : x.state === 'now' ? 'die Sonne reicht jetzt' : x.waits === 'others' ? 'dann reicht es für beide' : 'dann reicht die Sonne';
   if (day) return { why, big: hhmm(x.first), small: 'morgen' };
   const small = x.last > x.first ? `starten bis ${hhmm(x.last)}` : 'nur kurz';
@@ -341,7 +371,7 @@ export function headline(rec, missing) {
   const w = rec.items.filter((x) => x.first);
   if (!w.length) {
     const r = rec.items.filter((x) => x.state === 'running').map((x) => x.short);
-    return r.length ? `${r.join(' und ')} läuft` : 'Heute und morgen zu wenig Sonne zum Waschen und Spülen';
+    return r.length ? `${r.join(' und ')} läuft` : 'Heute und morgen kein Überschuss, einschalten, wann es passt';
   }
   const go = w.filter((x) => x.state === 'now').map((x) => x.short);
   if (go.length > 1) return `${go.slice(0, -1).join(', ')} und ${go.at(-1)} jetzt`;
