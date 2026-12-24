@@ -30,6 +30,8 @@ Verläufe über Wochen und Monate zeigt das Energie-Dashboard von Home Assistant
 | `energy.today` | Eigene Tageswerte: `autarky` (%), `produced`, `bought` und `fed` (eingespeist, kWh) |
 | `capacity`, `charge_max` | Nutzbarer Speicher in kWh und höchste Ladeleistung in kW, für „voll gegen“ und „leer gegen“ |
 | `reserve` | Notstromreserve in % (Zahl oder Entität). Die Karte zeichnet sie als Linie in den Speicher und rechnet die Entladung nur bis dorthin |
+| `reserve_compare` | Ein oder zwei kleinere Reserven in %, zum Beispiel `[50, 25]`. Die Karte zeigt, was sie gespart hätten, siehe unten |
+| `reserve_since` | Zählt den Vergleich erst ab diesem Datum (`"2026-01-31"`), sonst über die letzten 90 Tage |
 | `price`, `feed_in` | Strompreis und Einspeisevergütung in ct/kWh (Zahl oder Entität, diese auch in €/kWh). Dann stehen bei „Heute bisher“ auch Euro |
 | `forecast` | `auto` (Standard), `energy`, `open-meteo` oder `weather`, siehe unten |
 | `weather` | Wetter-Entität mit stündlicher Vorhersage |
@@ -41,6 +43,16 @@ Verläufe über Wochen und Monate zeigt das Energie-Dashboard von Home Assistant
 | `theme` | `light` (Standard), `dark` oder `auto` (folgt Home Assistant) |
 
 **Prognose:** Ist im Energie-Dashboard der Solaranlage eine Prognose zugeordnet, zum Beispiel [Forecast.Solar](https://www.home-assistant.io/integrations/forecast_solar/), nimmt die Karte diese. Sonst rechnet sie mit `roof` und der stündlichen Sonnenstrahlung von [Open-Meteo](https://open-meteo.com/) (frei für private Nutzung, ohne Schlüssel, Daten unter CC BY 4.0). Der Browser fragt dafür alle 30 Minuten dort an und schickt den auf etwa einen Kilometer gerundeten Ort mit; wer das nicht will, setzt `forecast: energy` oder `forecast: weather`. Antwortet Open-Meteo nicht, schätzt die Karte gröber aus der Bewölkung von `weather`. Schatten kennt keine der beiden Rechnungen. Sie springen auch ein, wenn die zugeordnete Prognose unter 3 % des möglichen Ertrags liegt; dann ist dort meist die Leistung falsch eingetragen (Watt, nicht kW).
+
+**Kleinere Reserve:** Mit `reserve_compare` rechnet die Karte aus den Stundenwerten der Statistik mit, was eine kleinere Notstromreserve gespart hätte. Der freigegebene Teil des Speichers liefert, wenn an der Reserve Netzstrom gekauft wird, und lädt nur aus Strom, der sonst eingespeist worden wäre (mit 12 % Verlust). Im dunklen Winter hilft er darum nur einmal, nicht jeden Tag. Es ist eine Schätzung, der wirkliche Speicher regelt feiner. Nötig sind Langzeitwerte für Ladestand, Bezug und Einspeisung. Steht dort „noch keine Statistik“, fehlt den Sensoren `state_class`; in `configuration.yaml` ergänzen und Home Assistant neu starten:
+
+```yaml
+homeassistant:
+  customize:
+    sensor.battery_state_of_charge: {state_class: measurement, device_class: battery}
+    sensor.grid_import_power: {state_class: measurement, device_class: power}
+    sensor.grid_export_power: {state_class: measurement, device_class: power}
+```
 
 **Geräte:** Spülmaschine, Waschmaschine und Trockner aus der Integration Home Connect erkennt die Karte von selbst und zeigt, wenn sie laufen. Vorgabe sind 2 Stunden mit 1 kW im Mittel, beim Trockner 0,7 kW.
 

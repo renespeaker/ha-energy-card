@@ -13,7 +13,7 @@ const shots = [
   ['vorschau', 'tag', false, {}],
   ['vorschau-abend', 'abend', true, {}],
 ];
-if (OUT) shots.push(['ohne-statistik', 'tag', false, { noStats: true }], ['kein-ueberschuss', 'abend', false, { dull: true, noStats: true, reserve: 34 }], ['zu-klein', 'tag', false, { tiny: true, picture: { day: '/local/x/haus.webp' } }], ['ohne-prognose', 'tag', false, { noForecast: true }], ['ohne-open-meteo', 'tag', false, { noOm: true }], ['fehlt', 'abend', false, { missing: true }], ['ohne-preis', 'tag', false, { noPrice: true }], ['netz-gemeinsam', 'tag', false, { oneGrid: true, noStats: true }], ['kuechengeraet', 'tag', true, { running: true }]);
+if (OUT) shots.push(['ohne-statistik', 'tag', false, { noStats: true }], ['kein-ueberschuss', 'abend', false, { dull: true, noStats: true, reserve: 34 }], ['zu-klein', 'tag', false, { tiny: true, picture: { day: '/local/x/haus.webp' } }], ['ohne-prognose', 'tag', false, { noForecast: true }], ['ohne-open-meteo', 'tag', false, { noOm: true }], ['fehlt', 'abend', false, { missing: true }], ['reserve', 'tag', false, { compare: [50, 25], reserve: 67 }], ['reserve-abend', 'abend', false, { compare: [50, 25], reserve: 67, dull: true }], ['reserve-ohne-statistik', 'tag', false, { compare: [50], reserve: 67, noStats: true }], ['ohne-preis', 'tag', false, { noPrice: true }], ['netz-gemeinsam', 'tag', false, { oneGrid: true, noStats: true }], ['kuechengeraet', 'tag', true, { running: true }]);
 const browser = await chromium.launch();
 for (const [name, sc, dark, opt] of shots) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1024 }, deviceScaleFactor: 1, timezoneId: 'Europe/Berlin', locale: 'de-DE' });
@@ -31,6 +31,11 @@ for (const [name, sc, dark, opt] of shots) {
   await page.addScriptTag({ content: card });
   const config = { ...CONFIG, navigation_path: '/energy', ...(own || {}), energy: CONFIG.energy, weather: CONFIG.weather, ...(opt.reserve ? { reserve: opt.reserve } : {}), ...(opt.picture ? { picture: opt.picture } : {}) };
   if (opt.reserve) { data.states['sensor.batterie'].state = '0'; data.states['sensor.bezug'].state = '3900'; }
+  if (opt.compare) {
+    config.reserve_compare = opt.compare;
+    const row = (k) => Array.from({ length: 24 * 30 }, (_, i) => { const start = data.now - (24 * 30 - i) * 3600000; const h = new Date(start).getHours(); return { start, mean: k(h) }; });
+    data.week = { ...data.week, 'sensor.soc': row((h) => (h > 11 && h < 22 ? 90 : 67)), 'sensor.bezug': row((h) => (h < 7 ? 1.2 : 0)), 'sensor.einspeisung': row((h) => (h > 11 && h < 15 ? 2 : 0)) };
+  }
   if (opt.noPrice) { delete config.price; delete config.feed_in; }
   if (opt.oneGrid) {
     config.energy = { ...CONFIG.energy, grid: 'sensor.netz', grid_import: undefined, grid_export: undefined };
