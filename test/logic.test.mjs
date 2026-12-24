@@ -177,3 +177,21 @@ test('Notstromreserve: Zahl oder Entität, entladen nur bis dorthin', () => {
   assert.equal(L.batteryText({ soc: 50, bat: -3 }, o), 'Reserve ab 11 Uhr');
   assert.equal(L.batteryText({ soc: 20, bat: -3 }, o), 'aus der Reserve');
 });
+
+test('Strahlung von Open-Meteo: Stunde davor, Süddach vor Norddach, trübe Tage niedrig', () => {
+  const t = scene('tag');
+  const south = [{ azimuth: 180, tilt: 40, kwp: 10 }];
+  const north = [{ azimuth: 0, tilt: 40, kwp: 10 }];
+  const sum = (json, roof) => L.dayTotal(L.fromRadiation(json, roof, LAT, LON, t.now), L.dayStart(t.now), L.dayStart(t.now, 1));
+  assert.ok(sum(t.om, south) > 2 * sum(t.om, north));
+  assert.ok(sum(t.om, south) > 30 && sum(t.om, south) < 60);
+  // Eine Stunde mit reinem Himmelslicht: flaches Dach, 100 W/m², 10 kWp → 0,85 kWh in der Stunde davor
+  const noon = L.dayStart(t.now) + 12 * L.HOUR;
+  const one = { hourly: { time: [noon / 1000], direct_normal_irradiance: [0], diffuse_radiation: [100], shortwave_radiation: [100] } };
+  const m = L.fromRadiation(one, [{ azimuth: 180, tilt: 0, kwp: 10 }], LAT, LON, t.now);
+  assert.deepEqual([...m.keys()], [noon - L.HOUR]);
+  assert.ok(Math.abs(m.get(noon - L.HOUR) - 0.85) < 1e-9);
+  assert.equal(L.fromRadiation({ error: true }, south, LAT, LON, t.now), null);
+  assert.equal(L.fromRadiation({ hourly: { time: [noon / 1000], direct_normal_irradiance: [null] } }, south, LAT, LON, t.now), null);
+  assert.ok(L.openMeteoUrl(51.12345, 10.98765).includes('latitude=51.12&longitude=10.99&'));
+});

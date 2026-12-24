@@ -18,7 +18,7 @@ cards:
       house: sensor.house_power
       grid_import: sensor.grid_import_power
       grid_export: sensor.grid_export_power
-    weather: weather.forecast_home    # Ersatz, falls keine Solarprognose eingerichtet ist
+    weather: weather.forecast_home    # Ersatz, falls weder Solarprognose noch Open-Meteo antworten
     roof:                             # je Dachseite Himmelsrichtung (180 = Süden), Neigung, kWp
       - {azimuth: 180, tilt: 30, kwp: 6}
       - {azimuth: 270, tilt: 30, kwp: 4}
