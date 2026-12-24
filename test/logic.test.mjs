@@ -121,7 +121,22 @@ test('Heute bisher aus der Statistik, eigene Sensoren gehen vor', () => {
   assert.ok(Math.abs(t.produced - 6) < 1e-9);
   assert.ok(Math.abs(t.share - 75) < 1e-9);
   assert.equal(L.today({ autarky: 'x' }, { x: { state: '88' } }, {}).share, 88);
-  assert.deepEqual(L.today({}, {}, {}), { produced: null, bought: null, share: null });
+  assert.deepEqual(L.today({}, {}, {}), { produced: null, bought: null, fed: null, used: null, share: null });
+});
+
+test('Euro: gespart, verdient, bezahlt; nichts ohne Preis oder Messwert', () => {
+  const one = (v) => new Map([[day, v]]);
+  const t = L.today({}, {}, { solar: one(10), house: one(6), grid: one(2), feed: one(5) });
+  assert.deepEqual(L.euros(t, 30, 8), { saved: 1.2, earned: 0.4, paid: 0.6 });
+  assert.deepEqual(L.euros(t, null, null), { saved: null, earned: null, paid: null });
+  assert.deepEqual(L.euros(L.today({}, {}, {}), 30, 8), { saved: null, earned: null, paid: null });
+  assert.equal(L.today({ fed: 'x' }, { x: { state: '3' } }, {}).fed, 3);
+  const st = { a: { state: '0.3', attributes: { unit_of_measurement: '€/kWh' } }, b: { state: '31', attributes: { unit_of_measurement: 'ct/kWh' } }, c: { state: 'unavailable' } };
+  assert.equal(L.readPrice('a', st), 30);
+  assert.equal(L.readPrice('b', st), 31);
+  assert.equal(L.readPrice('c', st), null);
+  assert.equal(L.readPrice(undefined, st), null);
+  assert.equal(L.readPrice('29.5', st), 29.5);
 });
 
 test('Verbrauchsprofil: Median, Ersatz ohne Daten', () => {

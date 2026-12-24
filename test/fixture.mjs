@@ -6,6 +6,8 @@ export const CONFIG = {
   theme: 'auto',
   energy: { solar: 'sensor.pv', soc: 'sensor.soc', battery: 'sensor.batterie', house: 'sensor.haus', grid_import: 'sensor.bezug', grid_export: 'sensor.einspeisung' },
   capacity: 10,
+  price: 30,
+  feed_in: 8,
   weather: 'weather.zuhause',
   roof: [{ azimuth: 180, tilt: 30, kwp: 6 }, { azimuth: 270, tilt: 30, kwp: 4 }],
 };
@@ -21,10 +23,10 @@ export function scene(name) {
   for (let t = dayStart(now); t < now; t += 300000) {
     const pv = CONFIG.roof.reduce((a, f) => a + clearSky(sunAt(t, LAT, LON), f), 0) * (name === 'tag' ? 1 : 0.3);
     const house = 0.5 + (new Date(t).getHours() >= 6 ? 0.6 : 0);
-    five.push({ start: t, pv, house, grid: name === 'tag' ? (new Date(t).getHours() === 6 ? 0.5 : 0) : Math.max(0, house - pv) });
+    five.push({ start: t, pv, house, grid: name === 'tag' ? (new Date(t).getHours() === 6 ? 0.5 : 0) : Math.max(0, house - pv), feed: name === 'tag' ? Math.max(0, pv - house) * 0.4 : 0 });
   }
   const stat = (k) => five.map((r) => ({ start: r.start, mean: r[k] }));
   const week = [];
   for (let t = dayStart(now, -7); t < dayStart(now); t += HOUR) { const h = new Date(t).getHours(); week.push({ start: t, mean: h < 6 ? 0.5 : h < 17 ? 1 : 1.6 }); }
-  return { now, states, forecast, five: { 'sensor.pv': stat('pv'), 'sensor.haus': stat('house'), 'sensor.bezug': stat('grid') }, week: { 'sensor.haus': week } };
+  return { now, states, forecast, five: { 'sensor.pv': stat('pv'), 'sensor.haus': stat('house'), 'sensor.bezug': stat('grid'), 'sensor.einspeisung': stat('feed') }, week: { 'sensor.haus': week } };
 }

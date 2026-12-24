@@ -16,6 +16,8 @@ import {
   fromHistory,
   profile,
   today,
+  readPrice,
+  euros,
   batteryText,
   readReserve,
   readDevices,
@@ -27,7 +29,7 @@ import {
   scale,
 } from './logic.js';
 
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const MINUTE = 60000;
@@ -92,6 +94,7 @@ h3 i{width:11px;height:11px;border-radius:3px;display:inline-block;margin:0 6px 
 .so{margin:auto 0 10px;border-top:1px solid var(--line);padding-top:16px}
 .stats{display:grid;grid-template-columns:repeat(3,1fr)}
 .stats b{font-size:24px;display:block;line-height:1.15}.stats span{font-size:13px;color:var(--muted)}
+.stats em{display:block;font-style:normal;font-size:15px;font-weight:600;margin-top:6px;white-space:nowrap}
 .empty{flex:1;display:grid;place-items:center;align-content:center;gap:8px;text-align:center;color:var(--muted);padding:12px 60px;font-size:16px}
 .empty b{color:var(--text);font-size:20px}
 `;
@@ -298,7 +301,7 @@ class HaEnergyCard extends HTMLElement {
     if (!this._config) return;
     if (this.isConnected && !this._root) this._build();
     const en = this._config.energy;
-    const ids = ['solar', 'soc', 'battery', 'house', 'grid', 'grid_import', 'grid_export'].map((k) => en[k]).concat(Object.values(en.today || {}), this._config.reserve);
+    const ids = ['solar', 'soc', 'battery', 'house', 'grid', 'grid_import', 'grid_export'].map((k) => en[k]).concat(Object.values(en.today || {}), ['reserve', 'price', 'feed_in'].map((k) => this._config[k]));
     const seen = [!!(hass && hass.themes && hass.themes.darkMode), ...ids.map((id) => hass && hass.states && hass.states[id])];
     if (!this._seen || seen.some((s, i) => s !== this._seen[i])) {
       this._seen = seen;
@@ -477,24 +480,30 @@ class HaEnergyCard extends HTMLElement {
   async _loadToday() {
     const en = this._config.energy;
     const start = dayStart(this._now());
-    const grid = en.grid || en.grid_import;
-    const res = await this._stats([en.solar, en.house, grid].filter(Boolean), '5minute', start);
-    // Ein gemeinsamer Netzsensor zählt nur, solange Strom gekauft wird
-    const buy = (rows) => (en.grid ? list(rows).map((r) => ({ ...r, mean: Math.max(0, en.invert_grid ? -r.mean : r.mean) })) : rows);
-    if (![en.solar, en.house].every((id) => list(res[id]).length)) {
-      // Nur ab der zuletzt angefangenen Stunde nachladen, die vollen Stunden stehen schon fest
-      const old = this._hours && this._hours.day === start && this._hours.at ? this._hours : null;
-      const from = old ? hourStart(old.at) : start;
-      const now = this._now().getTime();
-      const sum = await this._history([en.solar, en.house, grid].filter(Boolean), from, now);
-      const join = (key, map) => new Map([...(old ? old[key] : [])].filter(([h]) => h < from).concat([...map]));
-      const buyOnly = en.grid ? (v) => Math.max(0, en.invert_grid ? -v : v) : undefined;
-      const next = { day: start, at: now, solar: join('solar', sum(en.solar)), house: join('house', sum(en.house)), grid: grid ? join('grid', sum(grid, buyOnly)) : new Map() };
-      if (!next.solar.size && !next.house.size) throw new Error('kein Verlauf für heute');
-      this._hours = next;
+    // Ein gemeinsamer Netzsensor zählt nach Vorzeichen: plus Bezug, minus Einspeisung
+    const side = (sign) => (v) => Math.max(0, en.invert_grid ? -sign * v : sign * v);
+    const parts = Object.entries({
+      solar: [en.solar],
+      house: [en.house],
+      grid: en.grid ? [en.grid, side(1)] : [en.grid_import],
+      feed: en.grid ? [en.grid, side(-1)] : [en.grid_export],
+    }).filter(([, [id]]) => id);
+    const ids = [...new Set(parts.map(([, [id]]) => id))];
+    const res = await this._stats(ids, '5minute', start);
+    if ([en.solar, en.house].every((id) => list(res[id]).length)) {
+      this._hours = { day: start };
+      for (const [key, [id, change]] of parts) this._hours[key] = hourly(change ? list(res[id]).map((r) => ({ ...r, mean: change(r.mean) })) : res[id]);
       return;
     }
-    this._hours = { day: start, solar: hourly(res[en.solar]), house: hourly(res[en.house]), grid: hourly(buy(res[grid])) };
+    // Nur ab der zuletzt angefangenen Stunde nachladen, die vollen Stunden stehen schon fest
+    const old = this._hours && this._hours.day === start && this._hours.at ? this._hours : null;
+    const from = old ? hourStart(old.at) : start;
+    const now = this._now().getTime();
+    const sum = await this._history(ids, from, now);
+    const next = { day: start, at: now };
+    for (const [key, [id, change]] of parts) next[key] = new Map([...(old ? old[key] : [])].filter(([h]) => h < from).concat([...sum(id, change)]));
+    if (!next.solar.size && !next.house.size) throw new Error('kein Verlauf für heute');
+    this._hours = next;
   }
 
   async _loadUse() {
@@ -599,10 +608,13 @@ class HaEnergyCard extends HTMLElement {
     const max = Math.max(10, a || 0, b || 0);
     const bar = (name, v) => `<span>${name}</span><i style="${v === null ? 'visibility:hidden' : `width:${((v / max) * 100).toFixed(1)}%`}"></i><b>${v === null ? '–' : `${Math.round(v)} kWh`}</b>`;
     const [big, small] = compare(rec, a, b);
-    const stat = (v, unit, t, digits) => `<div><b>${v === null ? '–' : `${de(v, digits)} ${unit}`}</b><span>${t}</span></div>`;
+    const { price, feed_in: feedIn } = this._config;
+    const states = (this._hass || {}).states;
+    const eur = euros(sofar, readPrice(price, states), readPrice(feedIn, states));
+    const stat = (v, unit, t, digits, euro, what) => `<div><b>${v === null ? '–' : `${de(v, digits)} ${unit}`}</b><span>${t}</span>${euro === null ? '' : `<em>${de(euro, 2)} € ${what}</em>`}</div>`;
     this._put('days', `<h3>Heute und morgen<span>${left > 0.5 ? `heute noch ${Math.round(left)} kWh` : ''}</span></h3><div class="cmp">${bar('Heute', a)}${bar('Morgen', b)}</div>
 <div class="msg">${esc(big)}</div><div>${esc(small)}</div>
-<h3 class="so">Heute bisher${this._loads.today && this._loads.today.done && !hours.day ? '<span>noch keine Werte</span>' : ''}</h3><div class="stats">${stat(sofar.share, '%', 'eigener Strom', 0)}${stat(sofar.produced, 'kWh', 'erzeugt', 1)}${stat(sofar.bought, 'kWh', 'aus dem Netz', 1)}</div>`);
+<h3 class="so">Heute bisher${this._loads.today && this._loads.today.done && !hours.day ? '<span>noch keine Werte</span>' : ''}</h3><div class="stats">${stat(sofar.share, '%', 'eigener Strom', 0, eur.saved, 'gespart')}${stat(sofar.produced, 'kWh', 'erzeugt', 1, eur.earned, 'verdient')}${stat(sofar.bought, 'kWh', 'aus dem Netz', 1, eur.paid, 'bezahlt')}</div>`);
   }
 
   static getStubConfig(hass) {

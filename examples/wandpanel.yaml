@@ -9,6 +9,8 @@ cards:
     navigation_path: /energy          # Ziel des Knopfs „Verlauf“
     capacity: 10                      # nutzbarer Speicher in kWh
     reserve: 20                       # Notstromreserve in %, weglassen, wenn es keine gibt
+    price: 30                         # Strompreis in ct/kWh, für die Euro-Anzeige
+    feed_in: 8                        # Einspeisevergütung in ct/kWh
     energy:                           # Leistungen in W oder kW
       solar: sensor.solar_power
       soc: sensor.battery_state_of_charge
