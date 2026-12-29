@@ -520,7 +520,7 @@ function scale(max) {
 }
 
 
-const VERSION = '0.1.5';
+const VERSION = '0.1.6';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const MINUTE = 60000;
@@ -545,7 +545,7 @@ const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"
 
 const STYLE = `
 :host{display:block;position:relative;overflow:hidden;box-sizing:border-box;font-family:Inter,Roboto,system-ui,sans-serif;background:var(--bg);
-  --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;--accent:#F2B544;--good:#1E9E7A;--grid:#8593A0}
+  --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;--accent:#F2B544;--good:#1E9E7A;--grid:#8593A0;--arrow:#C2410C}
 :host([data-theme="dark"]){--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;--good:#5FD4B1;--grid:#7D8B98}
 *{box-sizing:border-box;margin:0}
 .stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
@@ -589,6 +589,11 @@ h3 i{width:11px;height:11px;border-radius:3px;display:inline-block;margin:0 6px 
 .stats b{font-size:24px;display:block;line-height:1.15}.stats span{font-size:13px;color:var(--muted)}
 .stats em{display:block;font-style:normal;font-size:15px;font-weight:600;margin-top:6px;white-space:nowrap}
 .res{display:flex;justify-content:space-between;gap:10px;margin-top:10px;font-size:13px;color:var(--muted);white-space:nowrap}.res b{color:var(--text)}
+#move{position:absolute;left:0;top:0;pointer-events:none;will-change:transform}
+.go{fill:var(--arrow);stroke:#fff;stroke-width:3.5;stroke-linejoin:round;paint-order:stroke;offset-path:var(--path);offset-rotate:auto;offset-distance:var(--at);animation:go var(--time) steps(var(--steps)) calc(var(--now,0s) + var(--wait)) infinite}
+@keyframes go{0%{offset-distance:0%;opacity:0}12%{opacity:1}88%{opacity:1}100%{offset-distance:100%;opacity:0}}
+.still .go{animation:none}
+@media (prefers-reduced-motion:reduce){.go{animation:none}}
 .empty{flex:1;display:grid;place-items:center;align-content:center;gap:8px;text-align:center;color:var(--muted);padding:12px 60px;font-size:16px}
 .empty b{color:var(--text);font-size:20px}
 `;
@@ -597,7 +602,19 @@ h3 i{width:11px;height:11px;border-radius:3px;display:inline-block;margin:0 6px 
 
 const T = (x, y, t, size, weight = 700, fill = 'var(--text)', anchor = 'start') => `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${esc(t)}</text>`;
 const KW = (x, y, v, size) => (v === null ? T(x, y, '–', size) : `<text x="${x}" y="${y}" font-size="${size}" font-weight="700" fill="var(--text)">${de(Math.abs(v))}<tspan font-size="${size * 0.45}" font-weight="600" dx="6">kW</tspan></text>`);
-const chevron = (x, y, turn, color = '#16202A') => `<path d="M-4-6 3 0-4 6" transform="translate(${x} ${y}) rotate(${turn})" fill="none" stroke="${color}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+/**
+ * Pfeile, die auf einer Bahn wandern: mehr Leistung = schneller. Ohne Bewegung stehen sie gleichmäßig verteilt.
+ * Vier feste Geschwindigkeiten, damit kleine Schwankungen die Bewegung nicht ändern.
+ */
+function arrows(d, length, val, { slim, gap = 58, pace = 1 }) {
+  const speed = pace * (val < 0.5 ? 26 : val < 1.5 ? 38 : val < 4 ? 54 : 74); // Pixel je Sekunde
+  const n = Math.max(1, Math.round(length / gap));
+  const time = length / speed;
+  // Ein Schritt je 1,3 Pixel reicht dem Auge und schont schwache Panels
+  let s = `<g style="--path:path('${d}');--time:${time.toFixed(2)}s;--steps:${Math.ceil(length / 1.3)}">`;
+  for (let i = 0; i < n; i += 1) s += `<path class="go" d="${slim ? 'M-4.5-6H-1L5 0-1 6H-4.5L1 0Z' : 'M-6-8H-1.5L6 0-1.5 8H-6L1 0Z'}" style="--at:${(((i + 0.5) / n) * 100).toFixed(1)}%;--wait:${((-i / n) * time).toFixed(2)}s"/>`;
+  return `${s}</g>`;
+}
 const poly = (pts) => `M${pts.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('L')}Z`;
 const PIC_W = 488;
 const PIC_H = 436;
@@ -684,24 +701,22 @@ function ribbons(f) {
   let marks = '';
   w.forEach((q, i) => {
     if (!q) return;
-    const d = i
-      ? `M290 ${yt[i]}H${x[i] - r - q / 2}Q${x[i]} ${yt[i]} ${x[i]} ${yt[i] + r + q / 2}V${boxMid(i) - r}Q${x[i]} ${boxMid(i)} ${x[i] + r} ${boxMid(i)}H${end}`
-      : `M290 ${yt[0]}H${BX - 50}C${BX - 28} ${yt[0]} ${BX - 34} ${boxMid(0)} ${BX - 10} ${boxMid(0)}H${end}`;
-    band += `<path d="${d}" fill="none" stroke="var(--accent)" stroke-width="${q}"/>`;
-    if (q <= 11) return;
-    for (const cx of [418, 440]) if (cx < x[i] - q / 2 || !i) marks += chevron(cx, yt[i], 0);
-    if (i) for (const z of i === 1 ? [-46, -20] : [-110, -75, -40]) marks += chevron(x[i], boxMid(i) + z, 90);
+    const d = (from) => (i
+      ? `M${from} ${yt[i]}H${x[i] - r - q / 2}Q${x[i]} ${yt[i]} ${x[i]} ${yt[i] + r + q / 2}V${boxMid(i) - r}Q${x[i]} ${boxMid(i)} ${x[i] + r} ${boxMid(i)}H${end}`
+      : `M${from} ${yt[0]}H${BX - 50}C${BX - 28} ${yt[0]} ${BX - 34} ${boxMid(0)} ${BX - 10} ${boxMid(0)}H${end}`);
+    band += `<path d="${d(290)}" fill="none" stroke="var(--accent)" stroke-width="${q}"/>`;
+    marks += arrows(d(404), end - 404 + (i ? boxMid(i) - yt[i] - 25 : 6), f[['pvBat', 'pvHouse', 'pvGrid'][i]], { slim: q <= 14 });
   });
-  let s = band ? `<defs><linearGradient id="lg" gradientUnits="userSpaceOnUse" x1="375" x2="408" y1="0" y2="0"><stop stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient><mask id="mk" maskUnits="userSpaceOnUse" x="0" y="0" width="764" height="436"><rect width="764" height="436" fill="url(#lg)"/></mask></defs><g mask="url(#mk)">${band}</g>${marks}` : '';
+  let s = band ? `<defs><linearGradient id="lg" gradientUnits="userSpaceOnUse" x1="375" x2="408" y1="0" y2="0"><stop stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient><mask id="mk" maskUnits="userSpaceOnUse" x="0" y="0" width="764" height="436"><rect width="764" height="436" fill="url(#lg)"/></mask></defs><g mask="url(#mk)">${band}</g>` : '';
   const mid = BX + BW / 2;
-  const link = (top, val, color, turn) => {
+  const link = (top, val, color, up) => {
     const q = Math.min(120, Math.max(5, val * 10));
-    const slim = q < 14;
-    return `<path d="M${mid} ${top - 4}V${top + GAP + 4}" stroke="${color}" stroke-width="${q}"/>${[14, 27].map((z) => chevron(mid + (slim ? 16 : 0), top + z, turn, slim ? 'var(--text)' : '#16202A')).join('')}`;
+    marks += arrows(up ? `M${mid} ${top + GAP - 3}V${top + 3}` : `M${mid} ${top + 3}V${top + GAP - 3}`, GAP - 6, val, { slim: q <= 14, gap: 18, pace: 0.5 });
+    return `<path d="M${mid} ${top - 4}V${top + GAP + 4}" stroke="${color}" stroke-width="${q}"/>`;
   };
-  if (f.batHouse) s += link(boxTop(0) + BH, f.batHouse, 'var(--accent)', 90);
-  if (f.gridHouse) s += link(boxTop(1) + BH, f.gridHouse, 'var(--grid)', -90);
-  return s;
+  if (f.batHouse) s += link(boxTop(0) + BH, f.batHouse, 'var(--accent)', false);
+  if (f.gridHouse) s += link(boxTop(1) + BH, f.gridHouse, 'var(--grid)', true);
+  return { bands: s, marks };
 }
 
 function boxes(n, batSub, reserve) {
@@ -843,7 +858,7 @@ class HaEnergyCard extends HTMLElement {
     this.style.height = String(this._config.height || 'calc(100vh - var(--header-height, 56px))');
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="stage" id="stage" lang="de">
 <header class="c head" id="head"></header>
-<section class="c"><h3>Jetzt</h3><div class="flow"><img id="pic" alt="" hidden><svg id="flow" width="764" height="436" viewBox="0 0 764 436"></svg></div></section>
+<section class="c"><h3>Jetzt</h3><div class="flow"><img id="pic" alt="" hidden><svg id="flow" width="764" height="436" viewBox="0 0 764 436"></svg><svg id="move" class="${this._config.animation === false ? 'still' : ''}" width="764" height="436" viewBox="0 0 764 436"></svg></div></section>
 <section class="c" id="devices"></section>
 <section class="c" id="chart" style="padding-bottom:12px"></section>
 <section class="c" id="days"></section></div>`;
@@ -1096,9 +1111,10 @@ class HaEnergyCard extends HTMLElement {
   }
 
   _put(id, html) {
-    if (this._parts[id] === html) return;
+    if (this._parts[id] === html) return false;
     this._parts[id] = html;
     this._root.getElementById(id).innerHTML = html;
+    return true;
   }
 
   _render() {
@@ -1146,11 +1162,14 @@ class HaEnergyCard extends HTMLElement {
     img.hidden = !photo || !img.getAttribute('src');
     const house = photo ? { svg: '', panels: this._panels } : drawnHouse(this._roof, night);
     const shine = sun ? glow(sun, this._roof, n.pv) : this._roof.map(() => (light ? 0.8 : 0));
-    let s = house.svg + glowLayer(house.panels, shine) + ribbons(flows(n)) + boxes(n, batSub, reserve);
+    const flow = ribbons(flows(n));
+    let s = house.svg + glowLayer(house.panels, shine) + flow.bands + boxes(n, batSub, reserve);
     if (src && !photo) s += T(0, 430, `Bild fehlt: ${src}`, 13, 600, 'var(--muted)');
     s += T(0, 18, 'Dach', 17, 600, 'var(--muted)');
     s += n.pv !== null && !light && (night || (sun && sun.el <= 0)) ? T(0, 52, 'keine', 28) + T(0, 84, 'Sonne', 28) : KW(-2, 70, n.pv, 54);
     this._put('flow', s);
+    // Eigene Ebene, damit die Bewegung nicht jedes Mal Haus und Leuchten neu zeichnet
+    if (this._put('move', flow.marks)) this._root.getElementById('move').style.setProperty('--now', `${(-performance.now() / 1000).toFixed(2)}s`);
   }
 
   _drawPlan(rec, map, use, hours, devices, now, waiting) {

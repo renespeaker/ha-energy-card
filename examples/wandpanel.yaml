@@ -7,6 +7,7 @@ cards:
   - type: custom:ha-energy-card
     theme: auto
     navigation_path: /energy          # Ziel des Knopfs „Verlauf“
+    animation: true                   # false: Pfeile im Stromfluss stehen still
     capacity: 10                      # nutzbarer Speicher in kWh
     reserve: 20                       # Notstromreserve in %, weglassen, wenn es keine gibt
     reserve_compare: [10]             # zeigt, was eine kleinere Reserve gespart hätte
