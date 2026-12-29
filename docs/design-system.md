@@ -27,5 +27,5 @@ Knöpfe: 44–46 px hoch, Rand `--border`, Ecken 10 px. Ein Blau steht nur für 
 
 - **Gelb (`--accent`):** eigener Strom, egal ob vom Dach oder aus dem Speicher.
 - **Grau (`--grid`, #8593A0 hell, #7D8B98 dunkel):** Strom aus dem Netz und der übliche Verbrauch des Hauses.
-- **Bewegung:** Pfeile wandern in Stromrichtung, 26 bis 74 Pixel je Sekunde in vier Stufen. Sonst bewegt sich auf der Karte nichts.
+- **Bewegung:** Orange Pfeile (`--arrow`, #C2410C, hell und dunkel gleich) mit weißem Rand wandern in Stromrichtung, 26 bis 74 Pixel je Sekunde in vier Stufen. Sonst bewegt sich auf der Karte nichts.
 - **Grün (`--good`):** gute Zeit zum Einschalten; gefüllte Kachel heißt „jetzt“, Schrift darauf immer #0F1418.

@@ -545,7 +545,7 @@ const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"
 
 const STYLE = `
 :host{display:block;position:relative;overflow:hidden;box-sizing:border-box;font-family:Inter,Roboto,system-ui,sans-serif;background:var(--bg);
-  --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;--accent:#F2B544;--good:#1E9E7A;--grid:#8593A0}
+  --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;--accent:#F2B544;--good:#1E9E7A;--grid:#8593A0;--arrow:#C2410C}
 :host([data-theme="dark"]){--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;--good:#5FD4B1;--grid:#7D8B98}
 *{box-sizing:border-box;margin:0}
 .stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
@@ -590,7 +590,7 @@ h3 i{width:11px;height:11px;border-radius:3px;display:inline-block;margin:0 6px 
 .stats em{display:block;font-style:normal;font-size:15px;font-weight:600;margin-top:6px;white-space:nowrap}
 .res{display:flex;justify-content:space-between;gap:10px;margin-top:10px;font-size:13px;color:var(--muted);white-space:nowrap}.res b{color:var(--text)}
 #move{position:absolute;left:0;top:0;pointer-events:none;will-change:transform}
-.go{fill:none;stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round;offset-path:var(--path);offset-rotate:auto;offset-distance:var(--at);animation:go var(--time) steps(var(--steps)) calc(var(--now,0s) + var(--wait)) infinite}
+.go{fill:var(--arrow);stroke:#fff;stroke-width:3.5;stroke-linejoin:round;paint-order:stroke;offset-path:var(--path);offset-rotate:auto;offset-distance:var(--at);animation:go var(--time) steps(var(--steps)) calc(var(--now,0s) + var(--wait)) infinite}
 @keyframes go{0%{offset-distance:0%;opacity:0}12%{opacity:1}88%{opacity:1}100%{offset-distance:100%;opacity:0}}
 .still .go{animation:none}
 @media (prefers-reduced-motion:reduce){.go{animation:none}}
@@ -612,7 +612,7 @@ function arrows(d, length, val, { slim, gap = 58, pace = 1 }) {
   const time = length / speed;
   // Ein Schritt je 1,3 Pixel reicht dem Auge und schont schwache Panels
   let s = `<g style="--path:path('${d}');--time:${time.toFixed(2)}s;--steps:${Math.ceil(length / 1.3)}">`;
-  for (let i = 0; i < n; i += 1) s += `<path class="go" d="${slim ? 'M-3-5 3 0-3 5' : 'M-4-6 3 0-4 6'}" stroke="${slim ? 'var(--text)' : '#16202A'}" style="--at:${(((i + 0.5) / n) * 100).toFixed(1)}%;--wait:${((-i / n) * time).toFixed(2)}s"/>`;
+  for (let i = 0; i < n; i += 1) s += `<path class="go" d="${slim ? 'M-4.5-6H-1L5 0-1 6H-4.5L1 0Z' : 'M-6-8H-1.5L6 0-1.5 8H-6L1 0Z'}" style="--at:${(((i + 0.5) / n) * 100).toFixed(1)}%;--wait:${((-i / n) * time).toFixed(2)}s"/>`;
   return `${s}</g>`;
 }
 const poly = (pts) => `M${pts.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('L')}Z`;
