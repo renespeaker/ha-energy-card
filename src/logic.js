@@ -47,10 +47,14 @@ export function readNow(en, states) {
     const e = kw(states, en.grid_export);
     if (i !== null || e !== null) grid = Math.abs(i || 0) - Math.abs(e || 0);
   }
+  const more = [].concat(en.external ?? []).reduce((a, id) => a + Math.abs(kw(states, id) || 0), 0);
   const pv = kw(states, en.solar);
   const soc = number(states, en.soc);
-  return { pv: pv === null ? null : Math.abs(pv), house: kw(states, en.house), bat, grid, soc: soc === null ? null : clamp(soc, 0, 100) };
+  return { pv: pv === null ? null : Math.abs(pv) + more, house: kw(states, en.house), bat, grid, soc: soc === null ? null : clamp(soc, 0, 100) };
 }
+
+/** Stundenwerte mehrerer Wechselrichter zusammenzählen; Stunden aus der ersten Map, die anderen dürfen Lücken haben. */
+export const addHours = (first, ...rest) => new Map([...first].map(([h, v]) => [h, v + rest.reduce((a, m) => a + Math.abs((m && m.get(h)) || 0), 0)]));
 
 /** Wer versorgt wen, in kW. Das Dach geht zuerst ins Haus, dann in den Speicher, der Rest ins Netz. */
 export function flows(n) {

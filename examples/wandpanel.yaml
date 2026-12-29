@@ -15,6 +15,7 @@ cards:
     feed_in: 8                        # Einspeisevergütung in ct/kWh
     energy:                           # Leistungen in W oder kW
       solar: sensor.solar_power
+      # external: sensor.second_inverter_power   # weiterer Wechselrichter, falls er in solar fehlt
       soc: sensor.battery_state_of_charge
       battery: sensor.battery_power   # plus lädt, minus entlädt; sonst invert_battery: true
       house: sensor.house_power
