@@ -16,7 +16,7 @@ const shots = [
 if (OUT) shots.push(['ohne-statistik', 'tag', false, { noStats: true }], ['kein-ueberschuss', 'abend', false, { dull: true, noStats: true, reserve: 34 }], ['zu-klein', 'tag', false, { tiny: true, picture: { day: '/local/x/haus.webp' } }], ['ohne-prognose', 'tag', false, { noForecast: true }], ['ohne-open-meteo', 'tag', false, { noOm: true }], ['fehlt', 'abend', false, { missing: true }], ['reserve', 'tag', false, { compare: [50, 25], reserve: 67 }], ['reserve-abend', 'abend', false, { compare: [50, 25], reserve: 67, dull: true }], ['reserve-ohne-statistik', 'tag', false, { compare: [50], reserve: 67, noStats: true }], ['ohne-preis', 'tag', false, { noPrice: true }], ['netz-gemeinsam', 'tag', false, { oneGrid: true, noStats: true }], ['kuechengeraet', 'tag', true, { running: true }]);
 const browser = await chromium.launch();
 for (const [name, sc, dark, opt] of shots) {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 1024 }, deviceScaleFactor: 1, timezoneId: 'Europe/Berlin', locale: 'de-DE' });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 1024 }, deviceScaleFactor: 1, timezoneId: 'Europe/Berlin', locale: 'de-DE', reducedMotion: 'reduce' });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.log('Fehler:', e.message));
   page.on('console', (m) => ['error', 'warning'].includes(m.type()) && console.log('Browser:', m.text()));
