@@ -17,6 +17,18 @@ test('Messwerte: Einheiten, Vorzeichen, fehlende Werte', () => {
   assert.deepEqual(n, { pv: 2.5, house: null, bat: -1.5, grid: -0.8, soc: null });
 });
 
+test('Zweiter Wechselrichter zählt zum Dach, egal mit welchem Vorzeichen', () => {
+  const w = (v) => ({ state: String(v), attributes: { unit_of_measurement: 'W' } });
+  const st = { a: w(600), b: w(-300), c: w('unavailable') };
+  const pv = (external, solar = 'a') => L.readNow({ solar, external, house: 'a' }, st).pv;
+  assert.ok(Math.abs(pv('b') - 0.9) < 1e-9);
+  assert.ok(Math.abs(pv(['b', 'b']) - 1.2) < 1e-9);
+  assert.equal(pv('c'), 0.6);
+  assert.equal(pv(undefined), 0.6);
+  assert.equal(pv('b', 'c'), null);
+  assert.deepEqual([...L.addHours(new Map([[1, 2], [2, 3]]), new Map([[2, -1]]), undefined)], [[1, 2], [2, 4]]);
+});
+
 test('Fluss: Dach zuerst ins Haus, dann Speicher, dann Netz; gemischte Lage', () => {
   const near = (f, o) => { for (const k in o) assert.ok(Math.abs(f[k] - o[k]) < 1e-9, `${k} ${f[k]}`); };
   near(L.flows({ pv: 6.8, house: 1.4, bat: 3, grid: -2.4 }), { pvHouse: 1.4, pvBat: 3, pvGrid: 2.4, batHouse: 0, gridHouse: 0 });

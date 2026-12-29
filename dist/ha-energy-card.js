@@ -49,10 +49,14 @@ function readNow(en, states) {
     const e = kw(states, en.grid_export);
     if (i !== null || e !== null) grid = Math.abs(i || 0) - Math.abs(e || 0);
   }
+  const more = [].concat(en.external ?? []).reduce((a, id) => a + Math.abs(kw(states, id) || 0), 0);
   const pv = kw(states, en.solar);
   const soc = number(states, en.soc);
-  return { pv: pv === null ? null : Math.abs(pv), house: kw(states, en.house), bat, grid, soc: soc === null ? null : clamp(soc, 0, 100) };
+  return { pv: pv === null ? null : Math.abs(pv) + more, house: kw(states, en.house), bat, grid, soc: soc === null ? null : clamp(soc, 0, 100) };
 }
+
+/** Stundenwerte mehrerer Wechselrichter zusammenzählen; Stunden aus der ersten Map, die anderen dürfen Lücken haben. */
+const addHours = (first, ...rest) => new Map([...first].map(([h, v]) => [h, v + rest.reduce((a, m) => a + Math.abs((m && m.get(h)) || 0), 0)]));
 
 /** Wer versorgt wen, in kW. Das Dach geht zuerst ins Haus, dann in den Speicher, der Rest ins Netz. */
 function flows(n) {
@@ -520,7 +524,7 @@ function scale(max) {
 }
 
 
-const VERSION = '0.1.6';
+const VERSION = '0.1.7';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const MINUTE = 60000;
@@ -545,7 +549,7 @@ const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"
 
 const STYLE = `
 :host{display:block;position:relative;overflow:hidden;box-sizing:border-box;font-family:Inter,Roboto,system-ui,sans-serif;background:var(--bg);
-  --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;--accent:#F2B544;--good:#1E9E7A;--grid:#8593A0;--arrow:#C2410C}
+  --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;--accent:#F2B544;--good:#1E9E7A;--grid:#8593A0;--arrow:#FFE04A}
 :host([data-theme="dark"]){--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;--good:#5FD4B1;--grid:#7D8B98}
 *{box-sizing:border-box;margin:0}
 .stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
@@ -590,7 +594,7 @@ h3 i{width:11px;height:11px;border-radius:3px;display:inline-block;margin:0 6px 
 .stats em{display:block;font-style:normal;font-size:15px;font-weight:600;margin-top:6px;white-space:nowrap}
 .res{display:flex;justify-content:space-between;gap:10px;margin-top:10px;font-size:13px;color:var(--muted);white-space:nowrap}.res b{color:var(--text)}
 #move{position:absolute;left:0;top:0;pointer-events:none;will-change:transform}
-.go{fill:var(--arrow);stroke:#fff;stroke-width:3.5;stroke-linejoin:round;paint-order:stroke;offset-path:var(--path);offset-rotate:auto;offset-distance:var(--at);animation:go var(--time) steps(var(--steps)) calc(var(--now,0s) + var(--wait)) infinite}
+.go{fill:var(--arrow);stroke:#16202A;stroke-width:3.5;stroke-linejoin:round;paint-order:stroke;offset-path:var(--path);offset-rotate:auto;offset-distance:var(--at);animation:go var(--time) steps(var(--steps)) calc(var(--now,0s) + var(--wait)) infinite}
 @keyframes go{0%{offset-distance:0%;opacity:0}12%{opacity:1}88%{opacity:1}100%{offset-distance:100%;opacity:0}}
 .still .go{animation:none}
 @media (prefers-reduced-motion:reduce){.go{animation:none}}
@@ -795,6 +799,7 @@ class HaEnergyCard extends HTMLElement {
     this._since = c.reserve_since ? new Date(`${String(c.reserve_since).slice(0, 10)}T00:00:00`).getTime() : 0;
     if (Number.isNaN(this._since)) fail('"reserve_since" ist ein Datum wie "2026-01-31"');
     this._reserveRows = null;
+    this._hours = null;
     const pic = c.picture || {};
     this._panels = list(pic.panels).map((m) => {
       const [az, ...p] = list(m).map(Number);
@@ -816,7 +821,7 @@ class HaEnergyCard extends HTMLElement {
     if (!this._config) return;
     if (this.isConnected && !this._root) this._build();
     const en = this._config.energy;
-    const ids = ['solar', 'soc', 'battery', 'house', 'grid', 'grid_import', 'grid_export'].map((k) => en[k]).concat(Object.values(en.today || {}), ['reserve', 'price', 'feed_in'].map((k) => this._config[k]));
+    const ids = ['solar', 'soc', 'battery', 'house', 'grid', 'grid_import', 'grid_export'].map((k) => en[k]).concat(list(en.external), Object.values(en.today || {}), ['reserve', 'price', 'feed_in'].map((k) => this._config[k]));
     const seen = [!!(hass && hass.themes && hass.themes.darkMode), ...ids.map((id) => hass && hass.states && hass.states[id])];
     if (!this._seen || seen.some((s, i) => s !== this._seen[i])) {
       this._seen = seen;
@@ -1030,27 +1035,31 @@ class HaEnergyCard extends HTMLElement {
     // Ein gemeinsamer Netzsensor zählt nach Vorzeichen: plus Bezug, minus Einspeisung
     const side = (sign) => (v) => Math.max(0, en.invert_grid ? -sign * v : sign * v);
     const parts = Object.entries({
-      solar: [en.solar],
+      roof: [en.solar],
       house: [en.house],
       grid: en.grid ? [en.grid, side(1)] : [en.grid_import],
       feed: en.grid ? [en.grid, side(-1)] : [en.grid_export],
     }).filter(([, [id]]) => id);
+    const extern = list(en.external);
+    extern.forEach((id, i) => parts.push([`external${i}`, [id]]));
+    const sum = (h) => { h.solar = addHours(h.roof, ...extern.map((_, i) => h[`external${i}`])); return h; };
     const ids = [...new Set(parts.map(([, [id]]) => id))];
     const res = await this._stats(ids, '5minute', start);
-    if ([en.solar, en.house].every((id) => list(res[id]).length)) {
-      this._hours = { day: start };
-      for (const [key, [id, change]] of parts) this._hours[key] = hourly(change ? list(res[id]).map((r) => ({ ...r, mean: change(r.mean) })) : res[id]);
+    if ([en.solar, en.house, ...extern].every((id) => list(res[id]).length)) {
+      const next = { day: start };
+      for (const [key, [id, change]] of parts) next[key] = hourly(change ? list(res[id]).map((r) => ({ ...r, mean: change(r.mean) })) : res[id]);
+      this._hours = sum(next);
       return;
     }
     // Nur ab der zuletzt angefangenen Stunde nachladen, die vollen Stunden stehen schon fest
     const old = this._hours && this._hours.day === start && this._hours.at ? this._hours : null;
     const from = old ? hourStart(old.at) : start;
     const now = this._now().getTime();
-    const sum = await this._history(ids, from, now);
+    const read = await this._history(ids, from, now);
     const next = { day: start, at: now };
-    for (const [key, [id, change]] of parts) next[key] = new Map([...(old ? old[key] : [])].filter(([h]) => h < from).concat([...sum(id, change)]));
-    if (!next.solar.size && !next.house.size) throw new Error('kein Verlauf für heute');
-    this._hours = next;
+    for (const [key, [id, change]] of parts) next[key] = new Map([...(old ? old[key] : [])].filter(([h]) => h < from).concat([...read(id, change)]));
+    if (!next.roof.size && !next.house.size) throw new Error('kein Verlauf für heute');
+    this._hours = sum(next);
   }
 
   async _loadUse() {

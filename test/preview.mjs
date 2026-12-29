@@ -13,7 +13,7 @@ const shots = [
   ['vorschau', 'tag', false, {}],
   ['vorschau-abend', 'abend', true, {}],
 ];
-if (OUT) shots.push(['ohne-statistik', 'tag', false, { noStats: true }], ['kein-ueberschuss', 'abend', false, { dull: true, noStats: true, reserve: 34 }], ['zu-klein', 'tag', false, { tiny: true, picture: { day: '/local/x/haus.webp' } }], ['ohne-prognose', 'tag', false, { noForecast: true }], ['ohne-open-meteo', 'tag', false, { noOm: true }], ['fehlt', 'abend', false, { missing: true }], ['reserve', 'tag', false, { compare: [50, 25], reserve: 67 }], ['reserve-abend', 'abend', false, { compare: [50, 25], reserve: 67, dull: true }], ['reserve-ohne-statistik', 'tag', false, { compare: [50], reserve: 67, noStats: true }], ['ohne-preis', 'tag', false, { noPrice: true }], ['netz-gemeinsam', 'tag', false, { oneGrid: true, noStats: true }], ['kuechengeraet', 'tag', true, { running: true }]);
+if (OUT) shots.push(['ohne-statistik', 'tag', false, { noStats: true }], ['kein-ueberschuss', 'abend', false, { dull: true, noStats: true, reserve: 34 }], ['zu-klein', 'tag', false, { tiny: true, picture: { day: '/local/x/haus.webp' } }], ['ohne-prognose', 'tag', false, { noForecast: true }], ['ohne-open-meteo', 'tag', false, { noOm: true }], ['fehlt', 'abend', false, { missing: true }], ['reserve', 'tag', false, { compare: [50, 25], reserve: 67 }], ['reserve-abend', 'abend', false, { compare: [50, 25], reserve: 67, dull: true }], ['reserve-ohne-statistik', 'tag', false, { compare: [50], reserve: 67, noStats: true }], ['ohne-preis', 'tag', false, { noPrice: true }], ['netz-gemeinsam', 'tag', false, { oneGrid: true, noStats: true }], ['zweiter-wechselrichter', 'tag', false, { second: true }], ['zweiter-ohne-statistik', 'tag', false, { second: true, noStats: true }], ['kuechengeraet', 'tag', true, { running: true }]);
 const browser = await chromium.launch();
 for (const [name, sc, dark, opt] of shots) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1024 }, deviceScaleFactor: 1, timezoneId: 'Europe/Berlin', locale: 'de-DE', reducedMotion: 'reduce' });
@@ -41,6 +41,13 @@ for (const [name, sc, dark, opt] of shots) {
     config.energy = { ...CONFIG.energy, grid: 'sensor.netz', grid_import: undefined, grid_export: undefined };
     data.states['sensor.netz'] = { state: '-1900', attributes: { unit_of_measurement: 'W' } };
     data.five['sensor.netz'] = data.five['sensor.bezug'].map((r, i) => ({ start: r.start, mean: r.mean - data.five['sensor.einspeisung'][i].mean }));
+  }
+  if (opt.second) {
+    config.energy = { ...CONFIG.energy, external: 'sensor.pv2' };
+    data.states['sensor.pv'].state = '4200';
+    data.states['sensor.pv2'] = { state: '-2000', attributes: { unit_of_measurement: 'W' } };
+    data.five['sensor.pv2'] = data.five['sensor.pv'].map((r) => ({ start: r.start, mean: -r.mean / 3 }));
+    data.five['sensor.pv'] = data.five['sensor.pv'].map((r) => ({ start: r.start, mean: (r.mean * 2) / 3 }));
   }
   if (opt.missing) data.states['sensor.haus'].state = 'unavailable';
   if (opt.dull) for (const f of data.forecast) f.cloud_coverage = 100;
