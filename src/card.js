@@ -58,7 +58,7 @@ const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"
 
 const STYLE = `
 :host{display:block;position:relative;overflow:hidden;box-sizing:border-box;font-family:Inter,Roboto,system-ui,sans-serif;background:var(--bg);
-  --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;--accent:#F2B544;--good:#1E9E7A;--grid:#8593A0;--arrow:#FFE04A}
+  --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;--accent:#F2B544;--good:#1E9E7A;--grid:#8593A0;--arrow:#FFF176}
 :host([data-theme="dark"]){--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;--good:#5FD4B1;--grid:#7D8B98}
 *{box-sizing:border-box;margin:0}
 .stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
@@ -103,7 +103,7 @@ h3 i{width:11px;height:11px;border-radius:3px;display:inline-block;margin:0 6px 
 .stats em{display:block;font-style:normal;font-size:15px;font-weight:600;margin-top:6px;white-space:nowrap}
 .res{display:flex;justify-content:space-between;gap:10px;margin-top:10px;font-size:13px;color:var(--muted);white-space:nowrap}.res b{color:var(--text)}
 #move{position:absolute;left:0;top:0;pointer-events:none;will-change:transform}
-.go{fill:var(--arrow);stroke:#16202A;stroke-width:3.5;stroke-linejoin:round;paint-order:stroke;offset-path:var(--path);offset-rotate:auto;offset-distance:var(--at);animation:go var(--time) steps(var(--steps)) calc(var(--now,0s) + var(--wait)) infinite}
+.go{fill:var(--arrow);stroke:var(--arrow);stroke-width:1.5;stroke-linejoin:round;paint-order:stroke;offset-path:var(--path);offset-rotate:auto;offset-distance:var(--at);animation:go var(--time) steps(var(--steps)) calc(var(--now,0s) + var(--wait)) infinite}
 @keyframes go{0%{offset-distance:0%;opacity:0}12%{opacity:1}88%{opacity:1}100%{offset-distance:100%;opacity:0}}
 .still .go{animation:none}
 @media (prefers-reduced-motion:reduce){.go{animation:none}}
